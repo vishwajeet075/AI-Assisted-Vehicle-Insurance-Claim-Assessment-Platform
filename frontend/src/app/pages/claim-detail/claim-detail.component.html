@@ -1,0 +1,1039 @@
+@if (loading) {
+  <div class="page-loading">
+    <mat-spinner diameter="36" />
+    <span>Loading your claim…</span>
+  </div>
+} @else if (claim) {
+  <a class="back-link" routerLink="/claims">
+    <span aria-hidden="true">←</span>
+    Back to claims
+  </a>
+
+  <section class="detail-heading">
+    <div>
+      <span class="eyebrow">CLAIM DETAILS</span>
+      <div class="title-line">
+        <h1>{{ claim.claim_number }}</h1>
+        <span [class]="'status-pill status-' + claim.status">
+          <span class="status-dot"></span>
+          {{ claimStatusLabel(claim.status) }}
+        </span>
+      </div>
+      <p>Created {{ claim.created_at | date: 'longDate' }} · Policy {{ claim.policy_number }}</p>
+      <section class="mt-4 rounded-xl border border-slate-200 bg-white p-4" aria-label="Policy and vehicle">
+        <h2 class="mb-2 text-base font-semibold">Policy and vehicle</h2>
+        <p>{{ claim.policy.vehicle_year }} {{ claim.policy.vehicle_make }} {{ claim.policy.vehicle_model }}</p>
+        <p>Registration {{ claim.policy.vehicle_registration }}</p>
+        <p>
+          {{ claim.policy.coverage_type.replaceAll('_', ' ') }} · Policy
+          {{ claim.policy.status }} · {{ claim.policy.start_date | date: 'mediumDate' }} to
+          {{ claim.policy.end_date | date: 'mediumDate' }}
+        </p>
+        <p>
+          Coverage limit ₹{{ claim.policy.coverage_limit | number: '1.0-2' }} ·
+          Deductible ₹{{ claim.policy.deductible | number: '1.0-2' }} ·
+          Zero depreciation {{ claim.policy.zero_dep ? 'included' : 'not included' }}
+        </p>
+      </section>
+    </div>
+    @if (canEditDraft) {
+      <div class="heading-actions">
+        @if (confirmingClaimDeletion) {
+          <div class="delete-confirmation" role="group" aria-label="Confirm draft deletion">
+            <p>Delete this draft and all its evidence? This cannot be undone.</p>
+            <div>
+              <button
+                mat-button
+                type="button"
+                [disabled]="deletingClaim"
+                (click)="confirmingClaimDeletion = false"
+              >
+                Keep draft
+              </button>
+              <button
+                mat-flat-button
+                type="button"
+                class="delete-confirm-button"
+                [disabled]="deletingClaim"
+                (click)="deleteDraftClaim()"
+              >
+                {{ deletingClaim ? 'Deleting…' : 'Delete permanently' }}
+              </button>
+            </div>
+          </div>
+        } @else {
+          <button
+            mat-stroked-button
+            type="button"
+            class="delete-draft-button"
+            (click)="confirmingClaimDeletion = true"
+          >
+            Delete draft
+          </button>
+          <button
+            mat-flat-button
+            color="primary"
+            type="button"
+            class="submit-claim-button"
+            [disabled]="!canSubmit || submitting"
+            (click)="submitClaim()"
+          >
+            {{ submitting ? 'Submitting…' : 'Submit claim' }}
+            @if (!submitting) {
+              <span aria-hidden="true">→</span>
+            }
+          </button>
+        }
+      </div>
+    }
+  </section>
+
+  @if (!isDraft && isCustomer) {
+    <section class="customer-journey-card" aria-label="Claim journey">
+      <div class="journey-heading">
+        <div>
+          <span class="eyebrow">YOUR CLAIM JOURNEY</span>
+          <h2>{{ customerJourneyTitle }}</h2>
+          <p>{{ customerJourneyMessage }}</p>
+        </div>
+        <button mat-stroked-button type="button" (click)="refreshJourney()">
+          Refresh status
+        </button>
+      </div>
+      <div class="journey-current" role="status">
+        <span class="journey-pulse" aria-hidden="true"></span>
+        <span>
+          <strong>Current update</strong>
+          @if (assessment?.updated_at) {
+            <small>Updated {{ assessment?.updated_at | date: 'medium' }}</small>
+          }
+        </span>
+      </div>
+      @if (assessment?.timeline_events?.length) {
+        <ol class="journey-timeline">
+          @for (event of assessment?.timeline_events ?? []; track event.id; let last = $last) {
+            <li [class.journey-latest]="last">
+              <span class="journey-marker" aria-hidden="true">{{ last ? '•' : '✓' }}</span>
+              <div>
+                <div class="journey-event-heading">
+                  <strong>{{ event.title }}</strong>
+                  <time [attr.datetime]="event.created_at">{{ event.created_at | date: 'medium' }}</time>
+                </div>
+                <p>{{ event.message }}</p>
+              </div>
+            </li>
+          }
+        </ol>
+      } @else {
+        <p class="journey-empty">Your claim updates will appear here as it moves through review.</p>
+      }
+      <p class="journey-live-note">
+        This page checks for updates automatically while your claim is being assessed or reviewed.
+      </p>
+    </section>
+  }
+
+  @if (!isDraft) {
+    <div class="submitted-banner" role="status">
+      <span class="submitted-check" aria-hidden="true">✓</span>
+      <div>
+        <strong>{{ isCustomer ? 'Assessment details' : 'Staff case workspace' }}</strong>
+        @if (assessmentLoading) {
+          <p>Running the educational claim assessment…</p>
+        } @else if (assessment) {
+          <p>Claim status: <strong>{{ claimStatusLabel(claim.status) }}</strong></p>
+          @if (!isCustomer) {
+            <p>Assessment status: <strong>{{ assessmentStatusLabel(assessment.status) }}</strong></p>
+          }
+          @if (!isCustomer && assessment.route) {
+            <p>Recommended route: {{ assessment.route }}</p>
+          }
+          @if (isCustomer && assessment.evidence_request_open && claim.status === 'action_required') {
+            <section class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3" aria-label="Additional evidence requested">
+              <h3 class="mb-2">More information is needed</h3>
+              <p>{{ evidenceRequestReason }}</p>
+              <p>Upload new evidence below. Your claim can be reassessed after an upload completes.</p>
+              @if (assessment.can_resubmit) {
+                <button
+                  mat-flat-button
+                  type="button"
+                  [disabled]="resubmitting"
+                  (click)="resubmitClaim()"
+                >
+                  {{ resubmitting ? 'Resubmitting…' : 'Submit additional evidence' }}
+                </button>
+              }
+            </section>
+          }
+          @if (!isCustomer && assessment.fraud_score !== null) {
+            <p>Demo risk score: {{ assessment.fraud_score }}/100 (not a fraud probability)</p>
+          }
+          @if (assessment.market_estimate; as market) {
+            <details class="assessment-disclosure" [open]="!isCustomer">
+              <summary>
+                <span>Repair estimate and price references</span>
+                <small>{{ market.sources.length }} reference{{ market.sources.length === 1 ? '' : 's' }} · advisory only</small>
+              </summary>
+              <section class="estimate-extraction" aria-label="Market repair estimate">
+              <h3>Repair price reference · advisory only</h3>
+              @if (market.minimum_total !== null && market.maximum_total !== null) {
+                <p>
+                  Estimated range:
+                  <strong>
+                    ₹{{ market.minimum_total | number: '1.0-2' }}–₹{{
+                      market.maximum_total | number: '1.0-2'
+                    }}
+                  </strong>
+                </p>
+                <p>Garage estimate is {{ market.range_position ?? 'not comparable' }} this range.</p>
+              } @else {
+                <p>A complete repair-reference range could not be established; human review is required.</p>
+              }
+              @if (market.cost_breakdown; as breakdown) {
+                <ul class="cost-breakdown-grid">
+                  @if (breakdown['parts']; as parts) {
+                    <li><span>Parts</span><strong>₹{{ parts.minimum | number: '1.0-2' }}–₹{{ parts.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['labor']; as labor) {
+                    <li><span>Labor</span><strong>₹{{ labor.minimum | number: '1.0-2' }}–₹{{ labor.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['paint']; as paint) {
+                    <li><span>Paint</span><strong>₹{{ paint.minimum | number: '1.0-2' }}–₹{{ paint.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['tax']; as tax) {
+                    <li><span>Tax</span><strong>₹{{ tax.minimum | number: '1.0-2' }}–₹{{ tax.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['fee']; as fee) {
+                    <li><span>Fees</span><strong>₹{{ fee.minimum | number: '1.0-2' }}–₹{{ fee.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['other']; as other) {
+                    <li><span>Other estimate lines</span><strong>₹{{ other.minimum | number: '1.0-2' }}–₹{{ other.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                  @if (breakdown['discount']; as discount) {
+                    <li><span>Garage discount adjustment</span><strong>₹{{ discount.minimum | number: '1.0-2' }}–₹{{ discount.maximum | number: '1.0-2' }}</strong></li>
+                  }
+                </ul>
+              }
+              @if (market.notes) {
+                <p>{{ market.notes }}</p>
+              }
+              @if (market.sources.length) {
+                <details class="reference-disclosure">
+                  <summary>View {{ market.sources.length }} individual price reference{{ market.sources.length === 1 ? '' : 's' }}</summary>
+                  <ul class="reference-list">
+                    @for (source of market.sources; track source.source_id) {
+                      <li class="reference-card">
+                        @if (source.url) {
+                          <a [href]="source.url" target="_blank" rel="noopener noreferrer">
+                            {{ source.title }}
+                          </a>
+                        } @else {
+                          <strong>{{ source.title }}</strong>
+                        }
+                        <small>
+                          {{ source.scope.replaceAll('_', ' ') }}
+                          @if (source.reference_origin === 'educational_fixture') {
+                            · illustrative educational assumption, not a verified market quote
+                          }
+                          @if (source.price_basis) {
+                            · {{ source.price_basis.replaceAll('_', ' ') }}
+                          }
+                          @if (source.unit) {
+                            · per {{ source.unit.replaceAll('_', ' ') }}
+                          }
+                          @if (source.reference_origin === 'public_source' && source.published_date) {
+                            · Source date {{ source.published_date }}
+                          }
+                        </small>
+                        <p>{{ source.excerpt }}</p>
+                      </li>
+                    }
+                  </ul>
+                </details>
+              }
+              </section>
+            </details>
+          }
+          @if (assessment.estimate_extraction; as extraction) {
+            <details class="assessment-disclosure" [open]="!isCustomer">
+              <summary>
+                <span>Garage estimate extraction</span>
+                <small>
+                  @if (extraction.line_items.length) {
+                    {{ extraction.line_items.length }} extracted line{{ extraction.line_items.length === 1 ? '' : 's' }}
+                  } @else {
+                    Document readout
+                  }
+                </small>
+              </summary>
+              <section class="estimate-extraction" aria-label="Garage estimate extraction">
+              <h3>Garage estimate extraction</h3>
+              @if (extraction.status === 'succeeded' && extraction.extracted_total !== null) {
+                <p>
+                  Document total:
+                  <strong>₹{{ extraction.extracted_total | number: '1.0-2' }}</strong>
+                  @if (extraction.confidence !== null) {
+                    · {{ extraction.confidence | percent }} confidence
+                  }
+                </p>
+                @if (extraction.reported_total !== null) {
+                  <p>
+                    Manually entered cross-check:
+                    ₹{{ extraction.reported_total | number: '1.0-2' }}
+                  </p>
+                }
+                @if (extraction.line_items.length) {
+                  <details class="reference-disclosure">
+                    <summary>View {{ extraction.line_items.length }} extracted garage line{{ extraction.line_items.length === 1 ? '' : 's' }}</summary>
+                    <ul class="estimate-line-list">
+                      @for (item of extraction.line_items; track item.line_number) {
+                        <li>
+                          <span>{{ item.description }}</span>
+                          <strong>₹{{ item.line_total | number: '1.0-2' }}</strong>
+                        </li>
+                      }
+                    </ul>
+                  </details>
+                }
+              } @else {
+                <p>We couldn't reliably read this document. The claim is routed for manual review.</p>
+              }
+              </section>
+            </details>
+          }
+          @if (!isCustomer) {
+            @for (reason of assessment.route_reasons; track reason) {
+              <p>{{ reason }}</p>
+            }
+          }
+          @if (!isCustomer && assessment.assessment_summary; as summary) {
+            <section
+              class="staff-assessment-card mt-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4"
+              aria-label="AI assessment summary"
+            >
+              <h3 class="mb-1">AI-prepared case summary</h3>
+              <p>
+                <strong>Decision support:</strong>
+                {{ aiRecommendationLabel(summary) }}. A staff member makes the claim decision.
+              </p>
+              <details class="assessment-disclosure staff-findings-disclosure">
+                <summary>
+                  <span>Open detailed assessment findings</span>
+                  <small>Policy · damage · estimate · risk</small>
+                </summary>
+              <div class="grid gap-3 md:grid-cols-2">
+                <article class="rounded-lg border border-slate-200 bg-white p-3">
+                  <h4>Policy verification</h4>
+                  <p>Analysis: {{ summary.policy.status }}</p>
+                  @if (summary.policy.eligible !== undefined) {
+                    <p>Eligibility: {{ summary.policy.eligible ? 'Eligible' : 'Needs review' }}</p>
+                  }
+                  @if (summary.policy.coverage_type) {
+                    <p>Coverage: {{ summary.policy.coverage_type.replaceAll('_', ' ') }}</p>
+                  }
+                  @if (summary.policy.coverage_limit !== undefined) {
+                    <p>Limit ₹{{ summary.policy.coverage_limit | number: '1.0-2' }}</p>
+                  }
+                  @if (summary.policy.deductible !== undefined) {
+                    <p>Deductible ₹{{ summary.policy.deductible | number: '1.0-2' }}</p>
+                  }
+                  @if (summary.policy.behavior_flags?.length) {
+                    <p>Policy signals: {{ summary.policy.behavior_flags?.join(', ') }}</p>
+                  }
+                  @if (summary.policy.coverage_summary) {
+                    <p>{{ summary.policy.coverage_summary }}</p>
+                  }
+                </article>
+                <article class="rounded-lg border border-slate-200 bg-white p-3">
+                  <h4>Damage assessment</h4>
+                  <p>Analysis: {{ summary.damage.status }}</p>
+                  @if (summary.damage.severity) {
+                    <p>Severity: {{ summary.damage.severity }}</p>
+                  }
+                  @if (summary.damage.confidence !== undefined) {
+                    <p>Image-analysis confidence: {{ summary.damage.confidence | percent }}</p>
+                  }
+                  @if (summary.damage.damaged_parts?.length) {
+                    <p>Parts: {{ summary.damage.damaged_parts?.join(', ') }}</p>
+                  }
+                </article>
+                <article class="rounded-lg border border-slate-200 bg-white p-3">
+                  <h4>Estimate and claim history</h4>
+                  <p>Estimate-validation step: {{ summary.estimate.status }}</p>
+                  @if (summary.estimate.comparison_status) {
+                    <p>Comparison: {{ summary.estimate.comparison_status.replaceAll('_', ' ') }}</p>
+                  }
+                  @if (summary.estimate.variance_score !== undefined && summary.estimate.variance_score !== null) {
+                    <p>Estimate variance: {{ summary.estimate.variance_score | number: '1.0-2' }}% · review signal only</p>
+                  }
+                  @if (summary.estimate.comparison_note) {
+                    <p>{{ summary.estimate.comparison_note }}</p>
+                  }
+                  @if (summary.estimate.document_vehicle_conflict; as vehicleConflict) {
+                    <p class="font-semibold text-red-800" role="alert">
+                      Vehicle identity mismatch: the estimate lists {{ vehicleConflict.document_vehicle }},
+                      while the policy covers {{ vehicleConflict.insured_vehicle }}. Verify that this
+                      estimate belongs to this claim.
+                    </p>
+                  }
+                  @if (
+                    summary.estimate.partial_reference_overrun !== undefined &&
+                    summary.estimate.partial_reference_overrun !== null &&
+                    summary.estimate.partial_reference_overrun >= 50
+                  ) {
+                    <p>
+                      The reported amount exceeds the known-scope reference ceiling by at least
+                      {{ summary.estimate.partial_reference_overrun | number: '1.0-0' }}%.
+                      The catalog is incomplete, so this is a triage signal, not a full price comparison.
+                    </p>
+                  }
+                  @if (summary.estimate.image_comparison_status === 'unavailable') {
+                    <p>Image-to-estimate comparison was unavailable because damage analysis did not complete.</p>
+                  }
+                  @if (summary.estimate.uncovered_market_scopes?.length) {
+                    <p>
+                      Repair references not established for:
+                      {{ summary.estimate.uncovered_market_scopes?.join(', ') }}
+                    </p>
+                  }
+                  @if (summary.estimate.line_comparisons?.length) {
+                    <details class="mt-3">
+                      <summary>View line-by-line repair reference checks</summary>
+                      <div class="mt-2 overflow-x-auto">
+                        <table class="w-full text-left text-xs">
+                          <thead>
+                            <tr>
+                              <th class="py-1 pr-3">Garage line</th>
+                              <th class="py-1 pr-3">Reference range</th>
+                              <th class="py-1">Check</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            @for (line of summary.estimate.line_comparisons; track line.line_number) {
+                              <tr class="border-t border-slate-100">
+                                <td class="py-1 pr-3">
+                                  {{ line.description }}
+                                  <span class="block text-slate-500">
+                                    ₹{{ line.line_total | number: '1.0-2' }}
+                                  </span>
+                                </td>
+                                <td class="py-1 pr-3">
+                                  @if (line.expected_min !== null && line.expected_max !== null) {
+                                    ₹{{ line.expected_min | number: '1.0-2' }}–₹{{ line.expected_max | number: '1.0-2' }}
+                                  } @else if (line.status === 'not_benchmarked') {
+                                    Not independently priced
+                                  } @else {
+                                    No matching reference
+                                  }
+                                </td>
+                                <td class="py-1">{{ line.status.replaceAll('_', ' ') }}</td>
+                              </tr>
+                            }
+                          </tbody>
+                        </table>
+                      </div>
+                      <p class="mt-2 text-xs text-slate-500">
+                        Catalog ranges are advisory. A line outside its range is not by itself a fraud finding.
+                      </p>
+                    </details>
+                  }
+                  @if (summary.estimate.estimate_parts_not_image_confirmed?.length) {
+                    <p>
+                      Garage-listed parts not confirmed in the images:
+                      {{ summary.estimate.estimate_parts_not_image_confirmed?.join(', ') }}.
+                      This is a separate evidence check, not a fraud conclusion.
+                    </p>
+                  }
+                  @if (summary.estimate.image_parts_not_on_estimate?.length) {
+                    <p>
+                      Image-detected parts not listed on the garage estimate:
+                      {{ summary.estimate.image_parts_not_on_estimate?.join(', ') }}.
+                    </p>
+                  }
+                  <p>
+                    Claim-history retrieval: {{ summary.claim_history.status }}
+                    @if (summary.claim_history.prior_claim_count !== undefined) {
+                      · {{ summary.claim_history.prior_claim_count }} prior claims found
+                    }
+                  </p>
+                </article>
+                <article class="rounded-lg border border-slate-200 bg-white p-3">
+                  <h4>Fraud-analysis signals</h4>
+                  <p>{{ summary.fraud.score_note }}</p>
+                  <p>
+                    Analysis: {{ summary.fraud.status }}
+                    @if (summary.fraud.score !== undefined) {
+                      · score {{ summary.fraud.score }}/100
+                    }
+                    @if (summary.fraud.category) {
+                      · {{ summary.fraud.category }}
+                    }
+                  </p>
+                  @if (summary.fraud.anomaly_indicators?.length) {
+                    <p>Indicators: {{ summary.fraud.anomaly_indicators?.join(', ') }}</p>
+                  } @else {
+                    <p>The model returned no anomaly indicators.</p>
+                  }
+                  @if (summary.fraud.evidence_risk_signals?.length) {
+                    <p>
+                      Evidence inconsistencies for staff review (not proof of fraud):
+                      {{ summary.fraud.evidence_risk_signals?.join(', ')?.replaceAll('_', ' ') }}.
+                    </p>
+                  }
+                  @if (summary.fraud.analysis_summary) {
+                    <p>{{ summary.fraud.analysis_summary }}</p>
+                  }
+                  @if (fraudComponentEntries(summary); as components) {
+                    @if (components.length) {
+                      <p class="mt-2 text-xs text-slate-500">
+                        Signal details; context-only values do not add fraud-score points.
+                      </p>
+                      <ul class="mt-2">
+                        @for (component of components; track component.key) {
+                          <li>
+                            {{ component.key }}: {{ component.value | number: '1.0-1' }}/100
+                            {{ component.scoreInput ? '(score input)' : '(review context only)' }}
+                          </li>
+                        }
+                      </ul>
+                    }
+                  }
+                </article>
+              </div>
+              @if (summary.warnings.length) {
+                <div class="mt-3" role="note">
+                  <strong>Analysis cautions</strong>
+                  @for (warning of summary.warnings; track $index) {
+                    <p>{{ warning.node }}: {{ warning.message ?? warning.code }}</p>
+                  }
+                </div>
+              }
+              @if (summary.errors.length) {
+                <div class="mt-3 text-red-800" role="alert">
+                  <strong>Incomplete analysis</strong>
+                  @for (error of summary.errors; track $index) {
+                    <p>{{ error.node }}: {{ error.message ?? error.code }}</p>
+                  }
+                </div>
+              }
+              </details>
+            </section>
+          }
+          @if (!isCustomer && assessment.review_history.length) {
+            <section class="mt-4 rounded-xl border border-slate-200 p-3" aria-label="Review history">
+              <h3 class="mb-3">Review history</h3>
+              @for (review of assessment.review_history; track review.id) {
+                <article class="mt-3 border-t border-slate-200 pt-3">
+                  <strong>{{ reviewDecisionLabel(review.decision) }}</strong>
+                  <small class="mt-1 block text-xs text-slate-500">
+                    {{ review.reviewer_role.replaceAll('_', ' ') }} ·
+                    {{ review.created_at | date: 'medium' }}
+                  </small>
+                  <p class="mb-0">{{ review.comment }}</p>
+                </article>
+              }
+            </section>
+          }
+          @if (canRetryAssessment) {
+            <section class="review-action-panel mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3" aria-label="Assessment recovery">
+              <h3 class="mb-2">Assessment needs recovery</h3>
+              <p class="mb-3 text-sm text-slate-600">
+                The previous run stopped before a review decision. Retry the assessment using the
+                evidence already on file; no claim decision will be made by this action.
+              </p>
+              <button
+                mat-flat-button
+                type="button"
+                [disabled]="retryingAssessment"
+                (click)="retryAssessment()"
+              >
+                {{ retryingAssessment ? 'Retrying…' : 'Retry assessment' }}
+              </button>
+              @if (reviewError) {
+                <p class="mt-2 text-red-700" role="alert">{{ reviewError }}</p>
+              }
+            </section>
+          }
+          @if (canAdjudicateFraud) {
+            <section class="review-action-panel mt-4 rounded-xl border border-slate-200 p-3" aria-label="Fraud adjudication">
+              <h3 class="mb-3">Fraud investigation decision</h3>
+              <label for="fraud-review-reason">Decision reason</label>
+              <textarea
+                id="fraud-review-reason"
+                class="my-2 block w-full rounded-lg border border-slate-300 p-2"
+                rows="3"
+                maxlength="500"
+                [value]="reviewReason"
+                (input)="setReviewReason($event)"
+                [disabled]="reviewSubmitting"
+              ></textarea>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="!canSubmitFraudDecision || reviewSubmitting"
+                  (click)="submitFraudDecision('not_fraud')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Not fraud — send to claims officer' }}
+                </button>
+                <button
+                  mat-flat-button
+                  type="button"
+                  [disabled]="!canSubmitFraudDecision || reviewSubmitting"
+                  (click)="submitFraudDecision('fraud_confirmed')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Confirm fraud' }}
+                </button>
+              </div>
+              @if (reviewError) {
+                <p class="text-red-700" role="alert">{{ reviewError }}</p>
+              }
+            </section>
+          } @else if (canReviewAsClaimsOfficer) {
+            <section class="review-action-panel mt-4 rounded-xl border border-slate-200 p-3" aria-label="Claims officer decision">
+              <h3 class="mb-3">Claims officer decision</h3>
+              @if (!canApproveClaim) {
+                <p class="mb-3 text-sm text-amber-800">
+                  Approval is unavailable until policy eligibility and estimate inputs are confirmed.
+                  You can request evidence or close the case.
+                </p>
+              }
+              <label for="claims-review-reason">Decision reason</label>
+              <textarea
+                id="claims-review-reason"
+                class="my-2 block w-full rounded-lg border border-slate-300 p-2"
+                rows="3"
+                maxlength="500"
+                [value]="reviewReason"
+                (input)="setReviewReason($event)"
+                [disabled]="reviewSubmitting"
+              ></textarea>
+              <div class="flex flex-wrap gap-2">
+                <button
+                  mat-flat-button
+                  type="button"
+                  [disabled]="!canSubmitClaimsOfficerDecision || !canApproveClaim || reviewSubmitting"
+                  (click)="submitClaimsOfficerDecision('approve')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Approve claim' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="!canSubmitClaimsOfficerDecision || !canReferToFraud || reviewSubmitting"
+                  (click)="submitClaimsOfficerDecision('close')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Reject claim' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="!canSubmitClaimsOfficerDecision || reviewSubmitting"
+                  (click)="submitClaimsOfficerDecision('refer_fraud')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Refer to fraud investigator' }}
+                </button>
+                <button
+                  mat-stroked-button
+                  type="button"
+                  [disabled]="!canSubmitClaimsOfficerDecision || reviewSubmitting"
+                  (click)="submitClaimsOfficerDecision('request_more_evidence')"
+                >
+                  {{ reviewSubmitting ? 'Saving…' : 'Request more evidence' }}
+                </button>
+              </div>
+              @if (reviewError) {
+                <p class="text-red-700" role="alert">{{ reviewError }}</p>
+              }
+            </section>
+          }
+          @if (reviewMessage) {
+            <p class="rounded-md bg-green-50 p-3" role="status">{{ reviewMessage }}</p>
+          }
+        } @else if (assessmentError) {
+          <p>{{ assessmentError }}</p>
+        }
+      </div>
+    </div>
+    @if (assessment?.settlement; as settlement) {
+      @if (settlement.status === 'succeeded') {
+        <section class="settlement-card" aria-label="Settlement recommendation">
+          <div class="settlement-heading">
+            <div>
+              <span class="eyebrow">SETTLEMENT SUMMARY</span>
+              <h2>{{ isCustomer ? 'Your payout recommendation' : 'Recommended settlement' }}</h2>
+              <p>
+                {{ isCustomer ? 'Calculated using this demo’s simplified settlement rule.' : 'Calculated by the deterministic settlement rule.' }}
+              </p>
+            </div>
+            <div class="settlement-total">
+              <small>RECOMMENDED PAYOUT</small>
+              <strong>
+                @if (settlement.recommended_payout !== null) {
+                  ₹{{ settlement.recommended_payout | number: '1.0-2' }}
+                } @else {
+                  Not calculated
+                }
+              </strong>
+            </div>
+          </div>
+          <div class="settlement-breakdown">
+            <div>
+              <span>Garage estimate</span>
+              <strong>{{ settlement.reported_amount === null ? '—' : ('₹' + (settlement.reported_amount | number: '1.0-2')) }}</strong>
+            </div>
+            <div>
+              <span>Approved repair amount</span>
+              <strong>{{ settlement.approved_amount === null ? '—' : ('₹' + (settlement.approved_amount | number: '1.0-2')) }}</strong>
+            </div>
+            <div>
+              <span>Policy limit</span>
+              <strong>{{ settlement.coverage_limit === null ? '—' : ('₹' + (settlement.coverage_limit | number: '1.0-2')) }}</strong>
+            </div>
+            <div>
+              <span>Deductible</span>
+              <strong>{{ settlement.deductible === null ? '—' : ('₹' + (settlement.deductible | number: '1.0-2')) }}</strong>
+            </div>
+          </div>
+          <p class="settlement-disclaimer">
+            This is an educational payout recommendation, not confirmation of a transfer.
+            The demo caps the garage amount at the policy limit and subtracts the deductible;
+            it does not model depreciation, zero-depreciation add-ons, or insurer-specific
+            settlement rules. No payment or disbursement is recorded.
+          </p>
+        </section>
+      }
+    }
+  } @else if (canEditDraft) {
+    <section class="progress-card">
+      <div class="progress-copy">
+        <div>
+          <span class="eyebrow">READY WHEN YOU ARE</span>
+          <h2>Complete your evidence</h2>
+          <p>Upload a vehicle photo and a garage estimate to enable submission.</p>
+        </div>
+        <span class="progress-count">{{ submitRequirementsMet }}/2</span>
+      </div>
+      <div class="requirement-track" aria-label="Submission requirements">
+        <div [class.requirement-complete]="evidence.images.length > 0">
+          <span>{{ evidence.images.length > 0 ? '✓' : '1' }}</span>
+          Vehicle photo
+        </div>
+        <div [class.requirement-complete]="hasGarageEstimate">
+          <span>{{ hasGarageEstimate ? '✓' : '2' }}</span>
+          Garage estimate
+        </div>
+      </div>
+      <mat-progress-bar
+        mode="determinate"
+        [value]="submitRequirementsMet * 50"
+        aria-label="Evidence completion"
+      />
+    </section>
+  } @else {
+    <section class="progress-card">
+      <div class="progress-copy">
+        <div>
+          <span class="eyebrow">DRAFT</span>
+          <h2>This claim has not been submitted</h2>
+          <p>Draft claims are visible to staff but cannot be changed from this workspace.</p>
+        </div>
+      </div>
+    </section>
+  }
+
+  @if (errorMessage) {
+    <div class="error-banner" role="alert">
+      <span>{{ errorMessage }}</span>
+      <button mat-button type="button" (click)="refresh()">Refresh</button>
+    </div>
+  }
+  @if (uploadMessage) {
+    <div class="success-banner" role="status">{{ uploadMessage }}</div>
+  }
+
+  <div class="detail-grid">
+    <section class="detail-card incident-card">
+      <div class="card-heading">
+        <div>
+          <span class="eyebrow">OVERVIEW</span>
+          <h2>Incident details</h2>
+        </div>
+        <span class="card-icon" aria-hidden="true">i</span>
+      </div>
+      <div class="facts-grid">
+        <div class="fact">
+          <span>POLICY</span>
+          <strong>{{ claim.policy_number }}</strong>
+        </div>
+        <div class="fact">
+          <span>INCIDENT DATE</span>
+          <strong>{{ claim.incident_at ? (claim.incident_at | date: 'mediumDate') : 'Not provided' }}</strong>
+        </div>
+        <div class="fact">
+          <span>MANUAL ESTIMATE CROSS-CHECK</span>
+          <strong>
+            {{ claim.reported_repair_amount === null ? 'Not provided' : ('₹' + (claim.reported_repair_amount | number: '1.0-2')) }}
+          </strong>
+        </div>
+      </div>
+      <div class="description-block">
+        <span>WHAT HAPPENED</span>
+        <p>{{ claim.description }}</p>
+      </div>
+      <div class="claim-footnote">
+        Mock policy and assessment data · Workflow outputs are educational only
+      </div>
+    </section>
+
+    <section class="detail-card evidence-card">
+      <div class="card-heading">
+        <div>
+          <span class="eyebrow">YOUR FILES</span>
+          <h2>Evidence <span class="evidence-count">{{ evidence.images.length + evidence.documents.length }}</span></h2>
+        </div>
+        @if (uploading) {
+          <mat-spinner diameter="24" />
+        }
+      </div>
+
+      @if (evidence.images.length || evidence.documents.length) {
+        <div class="evidence-grid">
+          @for (image of evidence.images; track image.id) {
+            <article class="evidence-item image-evidence">
+              <button
+                type="button"
+                class="image-preview"
+                [disabled]="!imageUrl(image.id)"
+                [attr.aria-label]="'Open image ' + image.id"
+                (click)="openImage(image)"
+              >
+                @if (imageUrl(image.id)) {
+                  <img [src]="imageUrl(image.id)" alt="Uploaded vehicle damage evidence" />
+                } @else {
+                  <span class="image-placeholder">Image preview unavailable</span>
+                }
+              </button>
+              <div class="evidence-item-info">
+                <span>
+                  <strong>Vehicle photo</strong>
+                  <small>{{ formatBytes(image.size_bytes) }} · {{ image.quality_status }}</small>
+                </span>
+                @if (canEditDraft) {
+                  <button
+                    class="remove-button"
+                    type="button"
+                    [disabled]="deletingEvidenceId === image.id"
+                    (click)="removeImage(image)"
+                    [attr.aria-label]="'Remove image ' + image.id"
+                  >
+                    {{ deletingEvidenceId === image.id ? '…' : 'Remove' }}
+                  </button>
+                }
+              </div>
+            </article>
+          }
+
+          @for (document of evidence.documents; track document.id) {
+            <article class="evidence-item document-evidence">
+              <div class="document-icon" aria-hidden="true">
+                {{ document.mime_type === 'application/pdf' ? 'PDF' : 'IMG' }}
+              </div>
+              <div class="document-details">
+                <strong>
+                  {{ document.document_type === 'garage_estimate' ? 'Garage estimate' : 'Other document' }}
+                </strong>
+                <small>{{ formatBytes(document.size_bytes) }} · {{ document.parse_status }}</small>
+                <button class="preview-link" type="button" (click)="openDocument(document)">
+                  Preview file
+                </button>
+              </div>
+              @if (canEditDraft) {
+                <button
+                  class="remove-button"
+                  type="button"
+                  [disabled]="deletingEvidenceId === document.id"
+                  (click)="removeDocument(document)"
+                  [attr.aria-label]="'Remove document ' + document.id"
+                >
+                  {{ deletingEvidenceId === document.id ? '…' : 'Remove' }}
+                </button>
+              }
+            </article>
+          }
+        </div>
+      } @else {
+        <div class="no-evidence">
+          <span aria-hidden="true">＋</span>
+          <strong>No evidence added yet</strong>
+          <small>Photos and repair estimates will appear here.</small>
+        </div>
+      }
+
+      @if (canUploadEvidence) {
+        <div class="upload-area">
+          <div class="upload-section">
+            <div class="upload-label-row">
+              <div>
+                <h3>Vehicle photos</h3>
+                <p>JPEG, PNG or WebP · up to 10 MB per image</p>
+              </div>
+              <label class="choose-file-button">
+                Choose photos
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  multiple
+                  (change)="onImageSelection($event)"
+                  [disabled]="uploading"
+                  aria-label="Choose vehicle photos"
+                />
+              </label>
+            </div>
+            @if (pendingImages.length) {
+              <div class="pending-list">
+                @for (pending of pendingImages; track $index; let index = $index) {
+                  <div class="pending-item">
+                    @if (pending.previewUrl) {
+                      <img [src]="pending.previewUrl" alt="" />
+                    } @else {
+                      <span class="pending-file-mark">IMG</span>
+                    }
+                    <span class="pending-copy">
+                      <strong>{{ pending.file.name }}</strong>
+                      <small>{{ formatBytes(pending.file.size) }}</small>
+                      @if (pending.error) {
+                        <small class="pending-error">{{ pending.error }}</small>
+                      }
+                    </span>
+                    <button
+                      type="button"
+                      class="pending-remove"
+                      [disabled]="uploading"
+                      (click)="removePendingImage(index)"
+                      aria-label="Remove selected image"
+                    >
+                      ×
+                    </button>
+                  </div>
+                }
+              </div>
+              <button
+                mat-stroked-button
+                class="upload-button"
+                type="button"
+                [disabled]="uploading"
+                (click)="uploadImages()"
+              >
+                Upload {{ pendingImages.length }} photo{{ pendingImages.length === 1 ? '' : 's' }}
+              </button>
+            }
+          </div>
+
+          <div class="upload-section">
+            <div class="upload-label-row">
+              <div>
+                <h3>Documents</h3>
+                <p>PDF or image · up to 20 MB per file</p>
+              </div>
+              <select
+                class="document-type-select"
+                [value]="documentType"
+                (change)="setDocumentType($event)"
+                aria-label="Document type"
+                [disabled]="uploading"
+              >
+                <option value="garage_estimate">Garage estimate</option>
+                <option value="other">Other document</option>
+              </select>
+            </div>
+            <label class="document-dropzone">
+              <span class="dropzone-plus">＋</span>
+              <span><strong>Choose a document</strong><small>PDF, JPEG, PNG or WebP</small></span>
+              <input
+                type="file"
+                accept="application/pdf,image/jpeg,image/png,image/webp"
+                multiple
+                (change)="onDocumentSelection($event)"
+                [disabled]="uploading"
+                aria-label="Choose claim documents"
+              />
+            </label>
+            @if (pendingDocuments.length) {
+              <div class="pending-list">
+                @for (pending of pendingDocuments; track $index; let index = $index) {
+                  <div class="pending-item pending-document">
+                    <span class="pending-file-mark">
+                      {{ pending.file.type === 'application/pdf' ? 'PDF' : 'IMG' }}
+                    </span>
+                    <span class="pending-copy">
+                      <strong>{{ pending.file.name }}</strong>
+                      <small>{{ formatBytes(pending.file.size) }}</small>
+                      @if (pending.error) {
+                        <small class="pending-error">{{ pending.error }}</small>
+                      }
+                    </span>
+                    <button
+                      type="button"
+                      class="pending-remove"
+                      [disabled]="uploading"
+                      (click)="removePendingDocument(index)"
+                      aria-label="Remove selected document"
+                    >
+                      ×
+                    </button>
+                  </div>
+                }
+              </div>
+              <button
+                mat-stroked-button
+                class="upload-button"
+                type="button"
+                [disabled]="uploading"
+                (click)="uploadDocuments()"
+              >
+                Upload {{ pendingDocuments.length }} document{{ pendingDocuments.length === 1 ? '' : 's' }}
+              </button>
+            }
+          </div>
+        </div>
+      }
+    </section>
+  </div>
+
+  @if (uploading) {
+    <mat-progress-bar mode="indeterminate" class="upload-progress" />
+  }
+  @if (previewLoading) {
+    <div class="preview-loading" role="status"><mat-spinner diameter="32" /> Loading document…</div>
+  }
+  @if (previewTitle && previewSafeUrl) {
+    <div class="preview-backdrop" role="presentation" (click)="closePreview()">
+      <section
+        class="preview-dialog"
+        role="dialog"
+        aria-modal="true"
+        [attr.aria-label]="previewTitle + ' preview'"
+        (click)="$event.stopPropagation()"
+      >
+        <header>
+          <div>
+            <span class="eyebrow">EVIDENCE PREVIEW</span>
+            <h2>{{ previewTitle }}</h2>
+          </div>
+          <button mat-button type="button" (click)="closePreview()">Close</button>
+        </header>
+        @if (previewIsImage && previewImageSafeUrl) {
+          <img class="preview-image" [src]="previewImageSafeUrl" alt="Claim evidence preview" />
+        } @else {
+          <iframe [src]="previewSafeUrl" title="Uploaded document preview"></iframe>
+        }
+      </section>
+    </div>
+  }
+} @else {
+  <div class="error-banner" role="alert">
+    {{ errorMessage || 'This claim could not be loaded.' }}
+    <a routerLink="/claims">Return to claims</a>
+  </div>
+}

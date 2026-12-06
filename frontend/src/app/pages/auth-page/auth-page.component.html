@@ -1,0 +1,422 @@
+<main class="auth-page" [class.auth-page--register]="isRegister">
+  <section class="auth-story">
+    <a class="brand brand-light" routerLink="/login" aria-label="Claimwise home">
+      <span class="brand-mark" aria-hidden="true">
+        <svg viewBox="0 0 40 40" fill="none">
+          <path d="M7 23.5h26l-2.8-8.1a3 3 0 0 0-2.8-2H12.6a3 3 0 0 0-2.8 2L7 23.5Z" />
+          <path d="M5.5 23.5v7h4v-3h21v3h4v-7M12 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM28 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
+          <path d="m15.2 19.3 3.1 3.1 6.7-7.1" />
+        </svg>
+      </span>
+      <span>Claimwise</span>
+    </a>
+
+    <div class="story-copy">
+      <span class="eyebrow">
+        {{ isRegister ? 'A BETTER WAY TO GET STARTED' : 'VEHICLE CLAIMS, MADE CLEAR' }}
+      </span>
+      <h1>
+        {{ isRegister ? 'Your policy. Your account. One simple start.' : 'One place to move your claim forward.' }}
+      </h1>
+      <p>
+        {{
+          isRegister
+            ? registrationEnabled
+              ? 'We’ll read the policy for you. Check the details, then create your secure workspace.'
+              : 'Independent policy ownership verification is not configured, so new accounts cannot be created.'
+            : 'Share what happened, add your evidence, and keep every update close at hand.'
+        }}
+      </p>
+    </div>
+
+    <div class="story-art" aria-hidden="true">
+      <div class="orbit orbit-one"></div>
+      <div class="orbit orbit-two"></div>
+      <div class="art-card">
+        @if (isRegister) {
+          <span class="art-card-label">YOUR QUICK SETUP</span>
+          <div class="art-step">
+            <span class="step-check">1</span>
+            <span><strong>Upload your policy</strong><small>PDF, one minute</small></span>
+          </div>
+          <div class="art-line"></div>
+          <div class="art-step">
+            <span class="step-check">2</span>
+            <span><strong>Check the details</strong><small>We’ll prefill the facts</small></span>
+          </div>
+          <div class="art-line"></div>
+          @if (registrationEnabled) {
+            <div class="art-step">
+              <span class="step-pending">3</span>
+              <span><strong>Create your account</strong><small>Your claim space is ready</small></span>
+            </div>
+          } @else {
+            <div class="art-step">
+              <span class="step-pending">!</span>
+              <span><strong>Registration paused</strong><small>Independent verification required</small></span>
+            </div>
+          }
+        } @else {
+          <span class="art-card-label">YOUR CLAIM JOURNEY</span>
+          <div class="art-step">
+            <span class="step-check">✓</span>
+            <span><strong>Tell us what happened</strong><small>Claim details</small></span>
+          </div>
+          <div class="art-line"></div>
+          <div class="art-step">
+            <span class="step-check">✓</span>
+            <span><strong>Add your evidence</strong><small>Photos and estimate</small></span>
+          </div>
+          <div class="art-line"></div>
+          <div class="art-step">
+            <span class="step-pending">3</span>
+            <span><strong>Submit your claim</strong><small>You’re in control</small></span>
+          </div>
+        }
+      </div>
+      <span class="art-spark spark-one">✦</span>
+      <span class="art-spark spark-two">✦</span>
+    </div>
+
+    <p class="story-footnote">A learning project using synthetic policy data.</p>
+  </section>
+
+  <section class="auth-panel">
+    <div class="auth-form-wrap">
+      <span class="eyebrow eyebrow-dark">
+        {{ isRegister ? 'SECURE ACCOUNT SETUP' : 'CLAIMWISE PORTAL' }}
+      </span>
+      <h2>{{ title }}</h2>
+      <p class="auth-intro">
+        {{
+          isRegister
+            ? 'Start with your policy. We’ll organize the important details for you.'
+            : 'Sign in to pick up where you left off.'
+        }}
+      </p>
+
+      @if (isRegister && !registrationEnabled) {
+        <div class="form-error" role="status">
+          New customer registration and policy upload are paused until an independent
+          policy-ownership verifier is configured. Existing customers can still sign in.
+        </div>
+      }
+
+      <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+        @if (isRegister) {
+          <section class="setup-section upload-section" aria-labelledby="uploadTitle">
+            <div class="section-heading">
+              <span class="section-number" [class.section-number--done]="extractedPolicy">01</span>
+              <div>
+                <h3 id="uploadTitle">Add your vehicle policy</h3>
+                <p>We’ll securely read the policy and prefill the details.</p>
+              </div>
+            </div>
+
+            <label
+              class="policy-dropzone"
+              for="policyPdf"
+              [class.policy-dropzone--active]="draggingPolicyFile"
+              [class.policy-dropzone--ready]="extractedPolicy"
+              (dragover)="$event.preventDefault(); draggingPolicyFile = true"
+              (dragleave)="draggingPolicyFile = false"
+              (drop)="onPolicyDrop($event)"
+            >
+              <input
+                id="policyPdf"
+                class="policy-file-input"
+                type="file"
+                accept="application/pdf,.pdf"
+                [disabled]="!registrationEnabled || extractingPolicy"
+                (change)="onPolicyFileSelected($event)"
+              />
+              <span class="upload-icon" aria-hidden="true">
+                @if (extractingPolicy) {
+                  <span class="upload-spinner"></span>
+                } @else if (extractedPolicy) {
+                  <span class="upload-check">✓</span>
+                } @else {
+                  <svg viewBox="0 0 32 32" fill="none">
+                    <path d="M16 21V5m0 0-6 6m6-6 6 6" />
+                    <path d="M7 19v7h18v-7" />
+                  </svg>
+                }
+              </span>
+              <span class="upload-copy">
+                @if (extractingPolicy) {
+                  <strong>Reading your policy…</strong>
+                  <small>Usually takes a few seconds. Please keep this page open.</small>
+                } @else if (extractedPolicy) {
+                  <strong>Policy details are ready</strong>
+                  <small>{{ selectedPolicyFileName }} · Select or drop another PDF to replace</small>
+                } @else {
+                  <strong>Drop your policy PDF here</strong>
+                  <small>or <span class="upload-browse">browse files</span> · PDF up to 20 MiB</small>
+                }
+              </span>
+              @if (!extractingPolicy) {
+                <span class="upload-action">
+                  {{ extractedPolicy ? 'Replace' : 'Choose file' }}
+                </span>
+              }
+            </label>
+
+            <div class="privacy-note">
+              <svg aria-hidden="true" viewBox="0 0 20 20" fill="none">
+                <path d="M10 2.5 4 5v4.2c0 3.8 2.5 6.7 6 8.3 3.5-1.6 6-4.5 6-8.3V5l-6-2.5Z"></path>
+                <path d="m7.5 9.8 1.7 1.7 3.5-3.7"></path>
+              </svg>
+              <p>Your policy is used to set up this demo account. It is not verified with an insurer.</p>
+            </div>
+          </section>
+
+          @if (extractingPolicy) {
+            <div class="processing-message" role="status">
+              <span class="processing-dot"></span>
+              <span>Reading the policy and identifying the insured vehicle…</span>
+            </div>
+          }
+
+          @if (extractedPolicy) {
+            <section class="setup-section review-section" aria-labelledby="reviewTitle">
+              <div class="section-heading">
+                <span class="section-number" [class.section-number--done]="policyReady">02</span>
+                <div>
+                  <h3 id="reviewTitle">Review your policy</h3>
+                  <p>Check that these details match your document.</p>
+                </div>
+                @if (supportedVehicle) {
+                  <span class="policy-supported"><span>✓</span> In our demo catalog</span>
+                } @else {
+                  <span class="policy-unsupported">Vehicle not supported</span>
+                }
+              </div>
+
+              @if (extractionMethod === 'vision_ocr') {
+                <div class="scan-notice">
+                  <span aria-hidden="true">✦</span>
+                  <p><strong>Scanned document detected.</strong> We read the page images, so please check the details carefully.</p>
+                </div>
+              } @else {
+                <div class="scan-notice scan-notice--text">
+                  <span aria-hidden="true">✓</span>
+                  <p>Details were read from the policy text. Please review before continuing.</p>
+                </div>
+              }
+
+              <div class="policy-glance">
+                <span class="vehicle-emblem" aria-hidden="true">
+                  <svg viewBox="0 0 40 40" fill="none">
+                    <path d="M6 22h28l-3-8a3 3 0 0 0-2.8-2H12a3 3 0 0 0-2.8 2L6 22Zm-1 0v8h4v-3h22v3h4v-8M12 30a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm16 0a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Z" />
+                  </svg>
+                </span>
+                <span class="glance-vehicle">
+                  <strong>{{ extractedPolicy.vehicle_year }} {{ extractedPolicy.vehicle_make }} {{ extractedPolicy.vehicle_model }}</strong>
+                  <small>{{ extractedPolicy.vehicle_registration }}{{ extractedPolicy.vehicle_variant ? ' · ' + extractedPolicy.vehicle_variant : '' }}</small>
+                </span>
+                <span class="glance-divider"></span>
+                <span class="glance-cover">
+                  <small>{{ extractedPolicy.coverage_type || 'Coverage' }} cover</small>
+                  <strong>{{ formatCurrency(extractedPolicy.coverage_limit) }}</strong>
+                </span>
+              </div>
+
+              <details class="policy-details">
+                <summary>
+                  <span>View all extracted details</span>
+                  <span class="details-chevron" aria-hidden="true">⌄</span>
+                </summary>
+                <div class="policy-facts">
+                  <div class="facts-group">
+                    <h4>Policy</h4>
+                    <div class="facts-grid">
+                      <div class="policy-fact"><small>Policy number</small><strong>{{ extractedPolicy.policy_number || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Insurer</small><strong>{{ extractedPolicy.insurer_name || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Policyholder</small><strong>{{ extractedPolicy.insured_name || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Status</small><strong>{{ extractedPolicy.status || 'Not found' }}</strong></div>
+                    </div>
+                  </div>
+                  <div class="facts-group">
+                    <h4>Vehicle</h4>
+                    <div class="facts-grid">
+                      <div class="policy-fact"><small>Registration</small><strong>{{ extractedPolicy.vehicle_registration || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Make and model</small><strong>{{ extractedPolicy.vehicle_make || 'Not found' }} {{ extractedPolicy.vehicle_model || '' }}</strong></div>
+                      <div class="policy-fact"><small>Year and variant</small><strong>{{ extractedPolicy.vehicle_year || 'Not found' }} {{ extractedPolicy.vehicle_variant || '' }}</strong></div>
+                      <div class="policy-fact"><small>Fuel</small><strong>{{ extractedPolicy.fuel_type || 'Not found' }}</strong></div>
+                    </div>
+                  </div>
+                  <div class="facts-group">
+                    <h4>Coverage and dates</h4>
+                    <div class="facts-grid">
+                      <div class="policy-fact"><small>Coverage type</small><strong>{{ extractedPolicy.coverage_type || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Policy period</small><strong>{{ extractedPolicy.start_date || 'Not found' }} to {{ extractedPolicy.end_date || 'Not found' }}</strong></div>
+                      <div class="policy-fact"><small>Deductible</small><strong>{{ formatCurrency(extractedPolicy.deductible) }}</strong></div>
+                      <div class="policy-fact"><small>Insured declared value</small><strong>{{ formatCurrency(extractedPolicy.insured_declared_value) }}</strong></div>
+                      <div class="policy-fact"><small>Zero depreciation</small><strong>{{ extractedPolicy.zero_depreciation === null ? 'Not found' : extractedPolicy.zero_depreciation ? 'Included' : 'Not included' }}</strong></div>
+                      <div class="policy-fact"><small>No-claim bonus</small><strong>{{ extractedPolicy.ncb_percentage === null ? 'Not found' : extractedPolicy.ncb_percentage + '%' }}</strong></div>
+                    </div>
+                    @if (extractedPolicy.add_ons.length) {
+                      <div class="policy-addons">
+                        <small>Additional benefits</small>
+                        <div>
+                          @for (addon of extractedPolicy.add_ons; track addon) {
+                            <span>{{ addon }}</span>
+                          }
+                        </div>
+                      </div>
+                    }
+                  </div>
+                </div>
+              </details>
+
+              @if (missingPolicyFields.length || policyWarnings.length) {
+                <div class="policy-alert" role="alert">
+                  <strong>We need a clearer policy before you can continue.</strong>
+                  @if (missingPolicyFields.length) {
+                    <p>Could not find: {{ missingPolicyFields.join(', ') }}.</p>
+                  }
+                  @for (warning of policyWarnings; track warning) {
+                    <p>{{ warning }}</p>
+                  }
+                  <span>Upload a clearer PDF or check that it belongs to a supported vehicle.</span>
+                </div>
+              }
+            </section>
+          }
+
+          @if (policyReady) {
+            <section class="setup-section account-section" aria-labelledby="accountTitle">
+              <div class="section-heading">
+                <span class="section-number">03</span>
+                <div>
+                  <h3 id="accountTitle">Create your sign-in</h3>
+                  <p>Use an email and a strong password to secure your account.</p>
+                </div>
+              </div>
+              <div class="credentials-grid">
+                <mat-form-field appearance="outline">
+                  <mat-label>Email address</mat-label>
+                  <input matInput type="email" autocomplete="email" formControlName="email" />
+                  @if (form.controls.email.hasError('required')) {
+                    <mat-error>Email is required.</mat-error>
+                  } @else if (form.controls.email.hasError('email')) {
+                    <mat-error>Enter a valid email address.</mat-error>
+                  }
+                </mat-form-field>
+
+                <mat-form-field appearance="outline">
+                  <mat-label>Password</mat-label>
+                  <input
+                    matInput
+                    [type]="showPassword ? 'text' : 'password'"
+                    autocomplete="new-password"
+                    formControlName="password"
+                  />
+                  <button
+                    mat-icon-button
+                    matSuffix
+                    type="button"
+                    class="password-toggle"
+                    (click)="showPassword = !showPassword"
+                    [attr.aria-label]="showPassword ? 'Hide password' : 'Show password'"
+                    [attr.aria-pressed]="showPassword"
+                  >
+                    <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                      <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+                      <circle cx="12" cy="12" r="2.5" />
+                      @if (showPassword) {
+                        <path d="m4 4 16 16" />
+                      }
+                    </svg>
+                  </button>
+                  @if (form.controls.password.hasError('required')) {
+                    <mat-error>Password is required.</mat-error>
+                  } @else if (form.controls.password.hasError('minlength')) {
+                    <mat-error>Use at least 12 characters.</mat-error>
+                  }
+                </mat-form-field>
+              </div>
+              <p class="password-hint">Use at least 12 characters.</p>
+            </section>
+          }
+        } @else {
+          <mat-form-field appearance="outline" class="full-width">
+            <mat-label>Email address</mat-label>
+            <input matInput type="email" autocomplete="email" formControlName="email" />
+            @if (form.controls.email.hasError('required')) {
+              <mat-error>Email is required.</mat-error>
+            } @else if (form.controls.email.hasError('email')) {
+              <mat-error>Enter a valid email address.</mat-error>
+            }
+          </mat-form-field>
+          <mat-form-field appearance="outline" class="full-width password-field">
+            <mat-label>Password</mat-label>
+            <input
+              matInput
+              [type]="showPassword ? 'text' : 'password'"
+              autocomplete="current-password"
+              formControlName="password"
+            />
+            <button
+              mat-icon-button
+              matSuffix
+              type="button"
+              class="password-toggle"
+              (click)="showPassword = !showPassword"
+              [attr.aria-label]="showPassword ? 'Hide password' : 'Show password'"
+              [attr.aria-pressed]="showPassword"
+            >
+              <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M2.5 12s3.5-6 9.5-6 9.5 6 9.5 6-3.5 6-9.5 6-9.5-6-9.5-6Z" />
+                <circle cx="12" cy="12" r="2.5" />
+                @if (showPassword) {
+                  <path d="m4 4 16 16" />
+                }
+              </svg>
+            </button>
+            @if (form.controls.password.hasError('required')) {
+              <mat-error>Password is required.</mat-error>
+            } @else if (form.controls.password.hasError('minlength')) {
+              <mat-error>Use at least 12 characters.</mat-error>
+            }
+          </mat-form-field>
+        }
+
+        @if (errorMessage) {
+          <div class="form-error" role="alert">{{ errorMessage }}</div>
+        }
+
+        <button
+          mat-flat-button
+          color="primary"
+          class="submit-button"
+          [class.submit-button--register]="isRegister"
+          type="submit"
+          [disabled]="
+            busy ||
+            extractingPolicy ||
+            (isRegister && (!registrationEnabled || !policyReady))
+          "
+        >
+          @if (busy) {
+            <span class="button-loader" aria-hidden="true"></span>
+          }
+          {{ busy ? 'Please wait…' : submitLabel }}
+          @if (isRegister && !busy) {
+            <span class="button-arrow" aria-hidden="true">→</span>
+          }
+        </button>
+      </form>
+
+      <p class="auth-switch">
+        {{ isRegister ? 'Already have an account?' : 'New to Claimwise?' }}
+        <a [routerLink]="isRegister ? '/login' : '/register'">
+          {{ isRegister ? 'Sign in' : 'Create an account' }}
+        </a>
+      </p>
+      <p class="auth-disclaimer">
+        This educational demo uses synthetic policy data. It does not provide real insurance decisions.
+      </p>
+    </div>
+  </section>
+</main>

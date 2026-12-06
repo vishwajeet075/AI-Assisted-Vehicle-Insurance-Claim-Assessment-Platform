@@ -1,0 +1,755 @@
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.auth.dependencies import get_current_user, require_roles
+from app.auth.roles import Role
+from app.claims.schemas import (
+    ClaimCreate,
+    ClaimPage,
+    ClaimPolicySummary,
+    ClaimResponse,
+    ClaimStatus,
+)
+from app.claims.service import (
+    ClaimAlreadySubmittedError,
+    ClaimDeletionError,
+    ClaimNotEditableError,
+    ClaimNotFoundError,
+    ClaimPersistenceError,
+    ClaimResubmissionNotAllowedError,
+    ClaimService,
+    MissingRequiredEvidenceError,
+    PolicyNotAvailableError,
+)
+from app.db.models import Claim, User
+from app.db.session import get_db_session
+from app.evidence.dependencies import get_evidence_storage
+from app.evidence.storage import LocalEvidenceStorage
+from app.repositories.workflow_audit import WorkflowAuditRepository
+from app.repositories.workflows import WorkflowRunRepository
+from app.workflow.api_schemas import (
+    AssessmentResponse,
+    AssessmentReviewRequest,
+    ClaimTimelineEventResponse,
+    EstimateExtractionResponse,
+    EstimateLineItemResponse,
+    MarketEstimateResponse,
+    MarketEstimateSourceResponse,
+    ReviewHistoryItem,
+    ReviewQueueItem,
+    ReviewQueueResponse,
+    SettlementSummaryResponse,
+)
+from app.workflow.dependencies import get_claim_graph
+from app.workflow.service import (
+    AssessmentApprovalBlockedError,
+    AssessmentDecisionNotAllowedError,
+    AssessmentNotFoundError,
+    AssessmentNotRetryableError,
+    AssessmentNotReviewableError,
+    AssessmentReviewerNotAllowedError,
+    WorkflowExecutionError,
+    WorkflowExecutionService,
+    WorkflowPersistenceError,
+)
+
+router = APIRouter(prefix="/claims", tags=["claims"])
+
+
+@router.post(
+    "",
+    response_model=ClaimResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def create_claim(
+    request: ClaimCreate,
+    user: User = Depends(require_roles(Role.CUSTOMER)),
+    session: AsyncSession = Depends(get_db_session),
+) -> ClaimResponse:
+    try:
+        claim = await ClaimService(session).create_claim(
+            customer_id=user.id,
+            policy_number=request.policy_number,
+            incident_at=request.incident_at,
+            description=request.description,
+            reported_repair_amount=request.reported_repair_amount,
+        )
+    except PolicyNotAvailableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Policy not found or not assigned to the current customer.",
+        ) from error
+    return _claim_response(claim)
+
+
+@router.get("", response_model=ClaimPage)
+async def list_claims(
+    status_filter: ClaimStatus | None = Query(default=None, alias="status"),
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    user: User = Depends(require_roles(Role.CUSTOMER)),
+    session: AsyncSession = Depends(get_db_session),
+) -> ClaimPage:
+    claims, total = await ClaimService(session).list_claims(
+        user=user,
+        status=status_filter,
+        limit=limit,
+        offset=offset,
+    )
+    return ClaimPage(
+        items=[_claim_response(claim) for claim in claims],
+        total=total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/review-queue", response_model=ReviewQueueResponse)
+async def list_review_queue(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    bucket: Literal["all", "actionable", "handled"] = Query(default="all"),
+    user: User = Depends(
+        require_roles(
+            Role.CLAIMS_OFFICER,
+            Role.FRAUD_INVESTIGATOR,
+            Role.ADMIN,
+        )
+    ),
+    session: AsyncSession = Depends(get_db_session),
+) -> ReviewQueueResponse:
+    rows, total, actionable_total, handled_total, all_total = (
+        await WorkflowRunRepository(session).list_review_queue(
+            role=user.role,
+            reviewer_id=user.id,
+            bucket=bucket,
+            limit=limit,
+            offset=offset,
+        )
+    )
+    return ReviewQueueResponse(
+        items=[
+            ReviewQueueItem(
+                claim_id=claim.id,
+                claim_number=claim.claim_number,
+                policy_number=claim.policy.policy_number,
+                claim_status=claim.status,
+                workflow_status=run.status if run else None,
+                route=run.route if run else None,
+                fraud_score=run.fraud_score if run else None,
+                recommended_payout=(
+                    float(run.recommended_payout)
+                    if run and run.recommended_payout is not None
+                    else None
+                ),
+                route_reasons=run.route_reasons or [] if run else [],
+                is_actionable=is_actionable,
+                last_decision=last_decision,
+                last_reviewed_at=last_reviewed_at,
+                created_at=claim.created_at,
+                updated_at=claim.updated_at,
+            )
+            for claim, run, is_actionable, last_decision, last_reviewed_at in rows
+        ],
+        total=total,
+        actionable_total=actionable_total,
+        handled_total=handled_total,
+        all_total=all_total,
+        limit=limit,
+        offset=offset,
+    )
+
+
+@router.get("/{claim_id}", response_model=ClaimResponse)
+async def get_claim(
+    claim_id: int,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> ClaimResponse:
+    try:
+        claim = await ClaimService(session).get_claim(claim_id, user)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    return _claim_response(claim)
+
+
+@router.delete(
+    "/{claim_id}",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+)
+async def delete_claim(
+    claim_id: int,
+    user: User = Depends(require_roles(Role.CUSTOMER)),
+    session: AsyncSession = Depends(get_db_session),
+    storage: LocalEvidenceStorage = Depends(get_evidence_storage),
+) -> Response:
+    try:
+        await ClaimService(session).delete_claim(claim_id, user.id, storage)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    except ClaimNotEditableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft claims can be deleted.",
+        ) from error
+    except ClaimDeletionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Claim deletion could not be completed. Try again.",
+        ) from error
+    except ClaimPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Claim deletion could not be completed. Try again.",
+        ) from error
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post("/{claim_id}/submit", response_model=ClaimResponse)
+async def submit_claim(
+    claim_id: int,
+    user: User = Depends(require_roles(Role.CUSTOMER)),
+    session: AsyncSession = Depends(get_db_session),
+    graph=Depends(get_claim_graph),
+) -> ClaimResponse:
+    try:
+        claim = await ClaimService(session).submit_claim(claim_id, user.id)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    except ClaimAlreadySubmittedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Only draft claims can be submitted.",
+        ) from error
+    except MissingRequiredEvidenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Upload at least one vehicle image and one garage estimate before submitting.",
+        ) from error
+    try:
+        await WorkflowExecutionService(session, graph).start(claim)
+    except WorkflowExecutionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The claim was submitted, but its assessment failed. "
+                "Check the assessment status for details."
+            ),
+        ) from error
+    except WorkflowPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The claim was submitted, but assessment status could not be saved.",
+        ) from error
+    return _claim_response(claim)
+
+
+@router.post("/{claim_id}/resubmit", response_model=ClaimResponse)
+async def resubmit_claim(
+    claim_id: int,
+    user: User = Depends(require_roles(Role.CUSTOMER)),
+    session: AsyncSession = Depends(get_db_session),
+    graph=Depends(get_claim_graph),
+) -> ClaimResponse:
+    try:
+        claim = await ClaimService(session).resubmit_claim(claim_id, user.id)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    except ClaimResubmissionNotAllowedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Add new evidence to an open evidence request before resubmitting.",
+        ) from error
+    except ClaimPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The claim could not be prepared for reassessment.",
+        ) from error
+    try:
+        await WorkflowExecutionService(session, graph).start(claim)
+    except WorkflowExecutionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "The additional evidence was accepted, but reassessment failed. "
+                "Check the assessment status for details."
+            ),
+        ) from error
+    except WorkflowPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The reassessment result could not be saved.",
+        ) from error
+    return _claim_response(claim)
+
+
+@router.get("/{claim_id}/assessment", response_model=AssessmentResponse)
+async def get_claim_assessment(
+    claim_id: int,
+    user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> AssessmentResponse:
+    try:
+        claim = await ClaimService(session).get_claim(claim_id, user)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    run = await WorkflowRunRepository(session).get_latest_for_claim(claim_id)
+    if run is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No assessment run exists for this claim.",
+        )
+    audit = WorkflowAuditRepository(session)
+    extraction_result = await audit.get_estimate_extraction(run.run_id)
+    market_result = await audit.get_estimate_validation(run.run_id)
+    settlement_result = await audit.get_settlement_result(run.run_id)
+    review_history = await audit.list_reviews_for_claim(claim_id)
+    timeline_events = await audit.list_timeline_events(claim_id)
+    claims = ClaimService(session)
+    try:
+        evidence_request_open = await claims.can_upload_requested_evidence(
+            claim_id,
+            claim.customer_id,
+        )
+        can_resubmit = await claims.can_resubmit_claim(claim_id, claim.customer_id)
+    except ClaimPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Evidence-request status could not be loaded.",
+        ) from error
+    return _assessment_response(
+        run,
+        extraction_result,
+        market_result,
+        settlement_result,
+        timeline_events,
+        review_history,
+        include_staff_summary=user.role != Role.CUSTOMER.value,
+        evidence_request_open=evidence_request_open,
+        can_resubmit=can_resubmit,
+    )
+
+
+@router.post("/{claim_id}/assessment/retry", response_model=AssessmentResponse)
+async def retry_claim_assessment(
+    claim_id: int,
+    user: User = Depends(require_roles(Role.CLAIMS_OFFICER, Role.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+    graph=Depends(get_claim_graph),
+) -> AssessmentResponse:
+    try:
+        await ClaimService(session).get_claim(claim_id, user)
+        run = await WorkflowExecutionService(session, graph).retry_failed(claim_id)
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    except AssessmentNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No assessment run exists for this claim.",
+        ) from error
+    except AssessmentNotRetryableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This assessment cannot be retried in its current state.",
+        ) from error
+    except WorkflowExecutionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The assessment retry failed. The claim remains available for staff review.",
+        ) from error
+    except WorkflowPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The assessment recovery state could not be saved.",
+        ) from error
+
+    audit = WorkflowAuditRepository(session)
+    extraction_result = await audit.get_estimate_extraction(run.run_id)
+    market_result = await audit.get_estimate_validation(run.run_id)
+    settlement_result = await audit.get_settlement_result(run.run_id)
+    review_history = await audit.list_reviews_for_claim(claim_id)
+    timeline_events = await audit.list_timeline_events(claim_id)
+    return _assessment_response(
+        run,
+        extraction_result,
+        market_result,
+        settlement_result,
+        timeline_events,
+        review_history,
+        include_staff_summary=True,
+    )
+
+
+@router.post("/{claim_id}/assessment/review", response_model=AssessmentResponse)
+async def review_claim_assessment(
+    claim_id: int,
+    request: AssessmentReviewRequest,
+    user: User = Depends(require_roles(Role.CLAIMS_OFFICER, Role.FRAUD_INVESTIGATOR, Role.ADMIN)),
+    session: AsyncSession = Depends(get_db_session),
+    graph=Depends(get_claim_graph),
+) -> AssessmentResponse:
+    try:
+        claim = await ClaimService(session).get_claim(claim_id, user)
+        run = await WorkflowExecutionService(session, graph).review(
+            claim_id,
+            reviewer_id=user.id,
+            reviewer_role=user.role,
+            request=request,
+        )
+    except ClaimNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Claim not found.",
+        ) from error
+    except AssessmentNotFoundError as error:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No assessment run exists for this claim.",
+        ) from error
+    except AssessmentNotReviewableError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This assessment is not waiting for a review decision.",
+        ) from error
+    except AssessmentDecisionNotAllowedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="This decision is not valid for the assessment's current route.",
+        ) from error
+    except AssessmentApprovalBlockedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                "Approval is blocked because policy eligibility or required estimate "
+                "inputs are not confirmed."
+            ),
+        ) from error
+    except AssessmentReviewerNotAllowedError as error:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This role cannot take the requested review action.",
+        ) from error
+    except WorkflowExecutionError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The review decision could not be applied to the assessment.",
+        ) from error
+    except WorkflowPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="The assessment result could not be saved.",
+        ) from error
+    audit = WorkflowAuditRepository(session)
+    extraction_result = await audit.get_estimate_extraction(run.run_id)
+    market_result = await audit.get_estimate_validation(run.run_id)
+    settlement_result = await audit.get_settlement_result(run.run_id)
+    review_history = await audit.list_reviews_for_claim(claim_id)
+    timeline_events = await audit.list_timeline_events(claim_id)
+    claims = ClaimService(session)
+    try:
+        evidence_request_open = await claims.can_upload_requested_evidence(
+            claim_id,
+            claim.customer_id,
+        )
+        can_resubmit = await claims.can_resubmit_claim(claim_id, claim.customer_id)
+    except ClaimPersistenceError as error:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Evidence-request status could not be loaded.",
+        ) from error
+    return _assessment_response(
+        run,
+        extraction_result,
+        market_result,
+        settlement_result,
+        timeline_events,
+        review_history,
+        include_staff_summary=True,
+        evidence_request_open=evidence_request_open,
+        can_resubmit=can_resubmit,
+    )
+
+
+def _claim_response(claim: Claim) -> ClaimResponse:
+    return ClaimResponse(
+        id=claim.id,
+        claim_number=claim.claim_number,
+        customer_id=claim.customer_id,
+        policy_id=claim.policy_id,
+        policy_number=claim.policy.policy_number,
+        policy=ClaimPolicySummary(
+            vehicle_registration=claim.policy.vehicle_registration,
+            vehicle_make=claim.policy.vehicle_make,
+            vehicle_model=claim.policy.vehicle_model,
+            vehicle_year=claim.policy.vehicle_year,
+            status=claim.policy.status,
+            coverage_type=claim.policy.coverage_type,
+            start_date=claim.policy.start_date,
+            end_date=claim.policy.end_date,
+            coverage_limit=float(claim.policy.coverage_limit),
+            deductible=float(claim.policy.deductible),
+            zero_dep=claim.policy.zero_dep,
+        ),
+        status=claim.status,
+        incident_at=claim.incident_at,
+        description=claim.description,
+        reported_repair_amount=(
+            float(claim.reported_repair_amount)
+            if claim.reported_repair_amount is not None
+            else None
+        ),
+        created_at=claim.created_at,
+        updated_at=claim.updated_at,
+    )
+
+
+def _assessment_response(
+    run,
+    extraction_result,
+    market_result,
+    settlement_result,
+    timeline_events,
+    review_history,
+    *,
+    include_staff_summary: bool = False,
+    evidence_request_open: bool = False,
+    can_resubmit: bool = False,
+) -> AssessmentResponse:
+    estimate_extraction = None
+    if extraction_result is not None:
+        extraction, items = extraction_result
+        estimate_extraction = EstimateExtractionResponse(
+            status=extraction.status,
+            extraction_method=extraction.extraction_method,
+            currency=extraction.currency,
+            reported_total=(
+                float(extraction.reported_total) if extraction.reported_total is not None else None
+            ),
+            extracted_total=(
+                float(extraction.extracted_total)
+                if extraction.extracted_total is not None
+                else None
+            ),
+            confidence=float(extraction.confidence) if extraction.confidence is not None else None,
+            error_code=extraction.error_code,
+            line_items=[
+                EstimateLineItemResponse(
+                    line_number=item.line_number,
+                    description=item.description,
+                    category=item.category,
+                    normalized_part_key=item.normalized_part_key,
+                    quantity=float(item.quantity) if item.quantity is not None else None,
+                    unit_amount=float(item.unit_amount) if item.unit_amount is not None else None,
+                    line_total=float(item.line_total),
+                    confidence=float(item.confidence) if item.confidence is not None else None,
+                    source_page=item.source_page,
+                )
+                for item in items
+            ],
+        )
+    market_estimate = None
+    if market_result is not None and market_result.market_research_status is not None:
+        market_estimate = MarketEstimateResponse(
+            status=market_result.market_research_status,
+            minimum_total=(
+                float(market_result.expected_min_amount)
+                if market_result.expected_min_amount is not None
+                else None
+            ),
+            maximum_total=(
+                float(market_result.expected_max_amount)
+                if market_result.expected_max_amount is not None
+                else None
+            ),
+            evidence_coverage=(
+                float(market_result.market_evidence_coverage)
+                if market_result.market_evidence_coverage is not None
+                else None
+            ),
+            range_position=market_result.market_range_position,
+            cost_breakdown=market_result.market_cost_breakdown,
+            sources=[
+                MarketEstimateSourceResponse(**source)
+                for source in (market_result.market_sources or [])
+            ],
+            notes=market_result.market_notes,
+        )
+    settlement = None
+    if settlement_result is not None:
+        settlement = SettlementSummaryResponse(
+            status=settlement_result.status,
+            currency=settlement_result.currency,
+            reported_amount=(
+                float(settlement_result.reported_amount)
+                if settlement_result.reported_amount is not None
+                else None
+            ),
+            approved_amount=(
+                float(settlement_result.approved_amount)
+                if settlement_result.approved_amount is not None
+                else None
+            ),
+            coverage_limit=(
+                float(settlement_result.coverage_limit)
+                if settlement_result.coverage_limit is not None
+                else None
+            ),
+            deductible=(
+                float(settlement_result.deductible)
+                if settlement_result.deductible is not None
+                else None
+            ),
+            recommended_payout=(
+                float(settlement_result.recommended_payout)
+                if settlement_result.recommended_payout is not None
+                else None
+            ),
+            rule_version=settlement_result.rule_version,
+        )
+    is_customer = not include_staff_summary
+    customer_route = run.route
+    if is_customer and customer_route in {
+        "fraud_investigation",
+        "fraud_cleared_review",
+    }:
+        customer_route = "manual_review"
+    evidence_request_message = None
+    if evidence_request_open:
+        evidence_request_message = next(
+            (
+                review.comment
+                for review in reversed(review_history)
+                if review.decision == "request_more_evidence"
+            ),
+            None,
+        )
+    return AssessmentResponse(
+        run_id=run.run_id,
+        claim_id=run.claim_id,
+        status=run.status,
+        route=customer_route,
+        fraud_score=None if is_customer else run.fraud_score,
+        recommended_payout=(
+            float(run.recommended_payout) if run.recommended_payout is not None else None
+        ),
+        route_reasons=[] if is_customer else (run.route_reasons or []),
+        error_code=None if is_customer else run.error_code,
+        assessment_summary=run.assessment_summary if include_staff_summary else None,
+        estimate_extraction=estimate_extraction,
+        market_estimate=market_estimate,
+        settlement=settlement,
+        timeline_events=[
+            _timeline_event_response(event) for event in timeline_events
+        ],
+        evidence_request_message=evidence_request_message,
+        review_history=(
+            [
+                ReviewHistoryItem(
+                    id=review.id,
+                    sequence=review.review_sequence,
+                    reviewer_role=review.reviewer_role,
+                    decision=review.decision,
+                    comment=review.comment,
+                    created_at=review.created_at,
+                )
+                for review in review_history
+            ]
+            if not is_customer
+            else []
+        ),
+        evidence_request_open=evidence_request_open,
+        can_resubmit=can_resubmit,
+        created_at=run.created_at,
+        updated_at=run.updated_at,
+    )
+
+
+_CUSTOMER_TIMELINE_COPY = {
+    "claim_submitted": (
+        "Claim received",
+        "Your claim and supporting evidence have been received.",
+    ),
+    "assessment_started": (
+        "Assessment started",
+        "We are reviewing your claim details and uploaded evidence.",
+    ),
+    "assessment_completed": (
+        "Initial assessment complete",
+        "The initial checks are complete and your claim is moving to the next step.",
+    ),
+    "claims_review_started": (
+        "Claims team review",
+        "A claims specialist is reviewing your case. No action is needed right now.",
+    ),
+    "additional_review_started": (
+        "Additional specialist review",
+        "Your claim needs an additional specialist check. No action is needed right now.",
+    ),
+    "returned_to_claims_team": (
+        "Back with the claims team",
+        "The additional check is complete and the claims team will continue the review.",
+    ),
+    "evidence_requested": (
+        "More information needed",
+        "Please review the request above and upload the requested evidence.",
+    ),
+    "additional_evidence_submitted": (
+        "Additional evidence received",
+        "We have received your new evidence and started reassessing your claim.",
+    ),
+    "claim_approved": (
+        "Claim approved",
+        "Your claim has been approved.",
+    ),
+    "payout_recommendation_ready": (
+        "Payout recommendation ready",
+        "A payout recommendation is available. This does not mean payment has been sent.",
+    ),
+    "claim_declined": (
+        "Claim decision recorded",
+        "The review is complete. Contact support if you need more information.",
+    ),
+    "claim_closed_after_review": (
+        "Review completed",
+        "The review is complete. Contact support if you need more information.",
+    ),
+    "assessment_attention_required": (
+        "Additional review needed",
+        "We need to complete an additional check before updating your claim.",
+    ),
+}
+
+
+def _timeline_event_response(event) -> ClaimTimelineEventResponse:
+    title, message = _CUSTOMER_TIMELINE_COPY.get(
+        event.event_type,
+        ("Claim update", "Your claim status has been updated."),
+    )
+    return ClaimTimelineEventResponse(
+        id=event.id,
+        event_type=event.event_type,
+        title=title,
+        message=message,
+        created_at=event.created_at,
+    )

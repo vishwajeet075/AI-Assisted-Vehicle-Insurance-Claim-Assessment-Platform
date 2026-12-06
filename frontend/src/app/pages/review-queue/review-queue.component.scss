@@ -1,0 +1,248 @@
+.queue-heading {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.queue-heading h1 {
+  margin: 0.4rem 0 0.45rem;
+  color: #1a2e2a;
+  font-size: clamp(2rem, 3.5vw, 2.55rem);
+  font-weight: 650;
+  letter-spacing: -0.055em;
+}
+
+.eyebrow {
+  color: #438577;
+  font-size: 0.66rem;
+  font-weight: 750;
+  letter-spacing: 0.15em;
+}
+
+.queue-heading p {
+  margin: 0;
+  color: #78867f;
+  font-size: 0.88rem;
+}
+
+.queue-heading button {
+  min-height: 2.7rem;
+  border-radius: 0.65rem;
+}
+
+.queue-summary {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.8rem;
+  margin-bottom: 1.2rem;
+}
+
+.queue-summary button {
+  display: grid;
+  min-height: 7rem;
+  justify-items: start;
+  align-content: center;
+  padding: 1rem 1.15rem;
+  border: 1px solid #dce8e1;
+  border-radius: 0.9rem;
+  background: linear-gradient(135deg, #f7fbf8, #fff 80%);
+  color: #78867f;
+  text-align: left;
+  cursor: pointer;
+}
+
+.queue-summary button:hover,
+.queue-summary button.selected {
+  border-color: #73ad91;
+  background: linear-gradient(135deg, #eaf6ee, #fff 85%);
+  box-shadow: 0 5px 16px rgba(48, 101, 75, 0.08);
+}
+
+.queue-summary button:focus-visible {
+  outline: 3px solid #7bb79a;
+  outline-offset: 2px;
+}
+
+.queue-row small {
+  display: block;
+  color: #87958e;
+  font-size: 0.64rem;
+}
+
+.queue-summary button span {
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+
+.queue-summary button strong {
+  display: block;
+  margin-top: 0.25rem;
+  color: #1c302c;
+  font-size: 1.65rem;
+}
+
+.queue-summary p {
+  align-self: center;
+  margin: 0;
+  padding: 0 0.5rem;
+  color: #78867f;
+  font-size: 0.74rem;
+  line-height: 1.5;
+}
+
+.queue-summary button small {
+  margin-top: 0.18rem;
+  color: #78867f;
+  font-size: 0.68rem;
+}
+
+.queue-panel {
+  overflow: hidden;
+  border: 1px solid #e7ece8;
+  border-radius: 1rem;
+  background: #fff;
+}
+
+.queue-table {
+  overflow-x: auto;
+}
+
+.queue-table-header,
+.queue-row {
+  display: grid;
+  min-width: 70rem;
+  grid-template-columns: minmax(9rem, 1.1fr) minmax(7rem, 0.8fr) minmax(9rem, 1fr) minmax(8rem, 0.9fr) minmax(8rem, 0.8fr) minmax(8rem, 0.8fr) 1rem;
+  align-items: center;
+  gap: 1rem;
+  padding-inline: 1.2rem;
+}
+
+.queue-table-header {
+  min-height: 2.8rem;
+  color: #94a099;
+  font-size: 0.59rem;
+  font-weight: 750;
+  letter-spacing: 0.12em;
+}
+
+.queue-row {
+  min-height: 4.7rem;
+  border-top: 1px solid #edf0ed;
+  color: #5b6b64;
+  font-size: 0.76rem;
+  text-decoration: none;
+}
+
+.queue-row:hover {
+  background: #fbfcfb;
+}
+
+.queue-row strong {
+  display: block;
+  color: #30443b;
+  font-size: 0.77rem;
+}
+
+.queue-row small {
+  margin-top: 0.25rem;
+}
+
+.route-label,
+.status-label {
+  text-transform: capitalize;
+}
+
+.row-arrow {
+  color: #a4b0a9;
+  font-size: 1rem;
+}
+
+.queue-pagination {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.2rem;
+  border-top: 1px solid #edf0ed;
+  color: #87938d;
+  font-size: 0.7rem;
+}
+
+.queue-pagination div {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.queue-pagination button {
+  min-height: 2.2rem;
+  font-size: 0.7rem;
+}
+
+.queue-loading,
+.queue-empty {
+  display: grid;
+  justify-items: center;
+  gap: 0.8rem;
+  padding: 4rem 1rem;
+  color: #809088;
+  text-align: center;
+}
+
+.queue-empty > span {
+  display: grid;
+  width: 3rem;
+  height: 3rem;
+  place-items: center;
+  border-radius: 1rem;
+  background: #edf5f0;
+  color: #4a8874;
+  font-size: 1.4rem;
+}
+
+.queue-empty h2 {
+  margin: 0;
+  color: #30443b;
+  font-size: 1rem;
+}
+
+.queue-empty p {
+  max-width: 24rem;
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.55;
+}
+
+.queue-error {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+  padding: 0.8rem 1rem;
+  border: 1px solid #efd0c9;
+  border-radius: 0.7rem;
+  background: #fff7f5;
+  color: #9c5548;
+  font-size: 0.78rem;
+}
+
+@media (max-width: 650px) {
+  .queue-heading {
+    align-items: flex-start;
+  }
+
+  .queue-heading button {
+    padding-inline: 0.55rem;
+    font-size: 0.7rem;
+  }
+
+  .queue-summary {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .queue-summary p {
+    grid-column: 1 / -1;
+  }
+}

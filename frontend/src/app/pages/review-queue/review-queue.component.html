@@ -1,0 +1,145 @@
+<section class="queue-heading">
+  <div>
+    <span class="eyebrow">{{ isAdmin ? 'ADMIN WORKSPACE' : 'STAFF WORKSPACE' }}</span>
+    <h1>{{ title }}</h1>
+    <p>{{ description }}</p>
+  </div>
+  <button mat-stroked-button type="button" [disabled]="loading" (click)="refresh()">
+    Refresh queue
+  </button>
+</section>
+
+<section class="queue-summary" aria-label="Queue summary">
+  <button
+    type="button"
+    [class.selected]="selectedBucket === 'actionable'"
+    (click)="selectBucket('actionable')"
+  >
+    <span>NEEDS MY REVIEW</span>
+    <strong>{{ actionableTotal }}</strong>
+    <small>Claims waiting for your role</small>
+  </button>
+  <button
+    type="button"
+    [class.selected]="selectedBucket === 'handled'"
+    (click)="selectBucket('handled')"
+  >
+    <span>MY DECISIONS</span>
+    <strong>{{ handledTotal }}</strong>
+    <small>Claims you have reviewed</small>
+  </button>
+  @if (isAdmin) {
+    <button
+      type="button"
+      [class.selected]="selectedBucket === 'all'"
+      (click)="selectBucket('all')"
+    >
+      <span>ALL CLAIMS</span>
+      <strong>{{ allTotal }}</strong>
+      <small>Workspace overview</small>
+    </button>
+  }
+  @if (!isAdmin) {
+    <p>
+      New reviews are assigned by role. Past decisions remain available for follow-up.
+    </p>
+  }
+</section>
+
+@if (errorMessage) {
+  <div class="queue-error" role="alert">
+    <span>{{ errorMessage }}</span>
+    <button mat-button type="button" (click)="refresh()">Try again</button>
+  </div>
+}
+
+<section class="queue-panel" aria-label="Claims">
+  @if (loading) {
+    <div class="queue-loading" aria-label="Loading claims">
+      <mat-spinner diameter="34" />
+      <span>Loading claims…</span>
+    </div>
+  } @else if (items.length) {
+    <div class="queue-table">
+      <div class="queue-table-header">
+        <span>CLAIM</span>
+        <span>POLICY</span>
+        <span>ASSESSMENT ROUTE</span>
+        <span>STATUS</span>
+        <span>RISK / PAYOUT</span>
+        <span>WORK</span>
+        <span></span>
+      </div>
+      @for (item of items; track item.claim_id) {
+        <a class="queue-row" [routerLink]="['/claims', item.claim_id]">
+          <span>
+            <strong>{{ item.claim_number }}</strong>
+            <small>Submitted {{ item.created_at | date: 'mediumDate' }}</small>
+          </span>
+          <span>{{ item.policy_number }}</span>
+          <span class="route-label">{{ routeLabel(item.route) }}</span>
+          <span class="status-label">{{ claimStatusLabel(item.claim_status) }}</span>
+          <span class="amount-cell">
+            @if (item.fraud_score !== null) {
+              <strong>Demo risk {{ item.fraud_score }}/100</strong>
+            } @else {
+              <strong>Risk unavailable</strong>
+            }
+            <small>
+              {{
+                item.recommended_payout === null
+                  ? 'No recommendation yet'
+                  : ('Recommended ₹' + (item.recommended_payout | number: '1.0-2'))
+              }}
+            </small>
+          </span>
+          <span class="status-label">
+            {{ item.is_actionable ? 'Needs action' : decisionLabel(item.last_decision) }}
+            @if (!item.is_actionable && item.last_reviewed_at) {
+              <small>{{ item.last_reviewed_at | date: 'mediumDate' }}</small>
+            }
+          </span>
+          <span class="row-arrow" aria-hidden="true">→</span>
+        </a>
+      }
+    </div>
+    <div class="queue-pagination">
+      <span>Page {{ pageNumber }} of {{ pageCount }}</span>
+      <div>
+        <button mat-stroked-button type="button" [disabled]="offset === 0" (click)="previousPage()">
+          Previous
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="offset + pageSize >= total"
+          (click)="nextPage()"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  } @else {
+    <div class="queue-empty">
+      <span aria-hidden="true">✓</span>
+      <h2>
+        {{
+          selectedBucket === 'actionable'
+            ? 'Nothing needs your attention'
+            : selectedBucket === 'handled'
+              ? 'No decisions in your history yet'
+              : 'No claims yet'
+        }}
+      </h2>
+      <p>
+        {{
+          selectedBucket === 'actionable'
+            ? 'New claims assigned to your role will appear here.'
+            : selectedBucket === 'handled'
+              ? 'Claims you review will be saved here for follow-up.'
+              : 'Submitted claims will appear here with their latest assessment results.'
+        }}
+      </p>
+    </div>
+  }
+</section>

@@ -1,0 +1,179 @@
+<a class="back-link" routerLink="/claims">
+  <span aria-hidden="true">←</span>
+  Back to claims
+</a>
+
+<section class="page-heading">
+  <div class="heading-copy">
+    <span class="eyebrow">NEW CLAIM · 01 OF 02</span>
+    <h1>Let's get the details</h1>
+    <p>Choose the insured vehicle and tell us a little about the incident.</p>
+  </div>
+  <div class="journey-progress" aria-label="Claim creation progress">
+    <span class="journey-current"><span>1</span> Claim details</span>
+    <span class="journey-divider" aria-hidden="true"></span>
+    <span><span>2</span> Add evidence</span>
+  </div>
+</section>
+
+<section class="form-card">
+  @if (loadingPolicies) {
+    <div class="policy-loading"><mat-spinner diameter="28" /> Loading your policies…</div>
+  } @else if (policyError) {
+    <div class="error-banner" role="alert">{{ policyError }}</div>
+  } @else if (!policies.length) {
+    <div class="notice-banner" role="status">
+      No mock policy is linked to this account. New demo accounts receive one automatically.
+      <a routerLink="/claims">Return to your claims</a>
+    </div>
+  } @else {
+    <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
+      <section class="form-section policy-section">
+        <div class="section-title">
+          <span class="section-number">01</span>
+          <div>
+            <h2>Which vehicle was involved?</h2>
+            <p>Select the vehicle covered by your policy.</p>
+          </div>
+        </div>
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Insured vehicle</mat-label>
+          <mat-select formControlName="policyNumber">
+            <mat-select-trigger>
+              @if (selectedPolicy; as policy) {
+                {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
+                {{ policy.vehicle_registration }}
+              }
+            </mat-select-trigger>
+            @for (policy of policies; track policy.id) {
+              <mat-option [value]="policy.policy_number">
+                <span class="policy-option">
+                  <strong>{{ policy.vehicle_make }} {{ policy.vehicle_model }}</strong>
+                  <small>
+                    {{ policy.vehicle_registration }} · {{ policy.policy_number }}
+                    @if (policy.status !== 'active') {
+                      · {{ policy.status }}
+                    }
+                  </small>
+                </span>
+              </mat-option>
+            }
+          </mat-select>
+          <mat-hint>Policy details are sample data for this learning demo.</mat-hint>
+          @if (form.controls.policyNumber.hasError('required')) {
+            <mat-error>Select an insured vehicle.</mat-error>
+          }
+        </mat-form-field>
+        @if (selectedPolicy; as policy) {
+          <div class="policy-detail-preview" aria-label="Selected policy coverage">
+            <p>
+              {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
+              {{ policy.coverage_type.replaceAll('_', ' ') }}
+            </p>
+            <p>
+              Coverage limit ₹{{ policy.coverage_limit | number: '1.0-2' }} ·
+              Deductible ₹{{ policy.deductible | number: '1.0-2' }} ·
+              Zero depreciation {{ policy.zero_dep ? 'included' : 'not included' }}
+            </p>
+            <small>
+              {{ policy.start_date | date: 'mediumDate' }}–{{ policy.end_date | date: 'mediumDate' }}
+              · Sample policy data
+            </small>
+          </div>
+        }
+      </section>
+
+      <section class="form-section incident-section">
+        <div class="section-title">
+          <span class="section-number">02</span>
+          <div>
+            <h2>When did it happen?</h2>
+            <p>Choose the incident date. Future dates aren't allowed.</p>
+          </div>
+        </div>
+        <mat-form-field appearance="outline" class="full-width">
+          <mat-label>Incident date</mat-label>
+          <input matInput type="date" [max]="maxIncidentDate" formControlName="incidentAt" />
+          <mat-hint>Optional · Select today or an earlier date</mat-hint>
+          @if (form.controls.incidentAt.hasError('futureDate')) {
+            <mat-error>The incident date cannot be in the future.</mat-error>
+          }
+        </mat-form-field>
+      </section>
+
+      <section class="form-section description-section">
+        <div class="section-title">
+          <span class="section-number">03</span>
+          <div>
+            <h2>What happened?</h2>
+            <p>A few details help us understand the incident.</p>
+          </div>
+        </div>
+        <mat-form-field appearance="outline" class="full-width description-field">
+          <mat-label>Incident description</mat-label>
+          <textarea
+            matInput
+            rows="4"
+            maxlength="5000"
+            formControlName="description"
+            placeholder="For example: A truck hit my car at a junction and damaged the front bumper."
+          ></textarea>
+          <mat-hint align="start">Include where it happened and which parts were damaged.</mat-hint>
+          <mat-hint align="end">{{ form.controls.description.value.length }}/5000</mat-hint>
+          @if (form.controls.description.hasError('required')) {
+            <mat-error>Please describe what happened.</mat-error>
+          } @else if (form.controls.description.hasError('minlength')) {
+            <mat-error>Please enter at least 10 characters.</mat-error>
+          }
+        </mat-form-field>
+      </section>
+
+      <section class="estimate-panel">
+        <span class="estimate-icon" aria-hidden="true">₹</span>
+        <div class="estimate-copy">
+          <h2>Garage repair estimate</h2>
+          <p>Upload the estimate document on the next step. You can enter its total here for a cross-check.</p>
+          <span class="demo-label">OPTIONAL · THE UPLOADED DOCUMENT IS USED FOR EXTRACTION</span>
+        </div>
+        <mat-form-field appearance="outline" class="estimate-field">
+          <mat-label>Optional amount (INR)</mat-label>
+          <input
+            matInput
+            type="number"
+            min="0.01"
+            step="0.01"
+            formControlName="reportedRepairAmount"
+            placeholder="15000"
+          />
+          @if (form.controls.reportedRepairAmount.hasError('min')) {
+            <mat-error>Amount must be greater than zero.</mat-error>
+          }
+        </mat-form-field>
+      </section>
+
+      <div class="form-note">
+        <span class="note-mark" aria-hidden="true">i</span>
+        <p>
+          This saves a draft. Next, add at least one vehicle photo and the garage estimate document.
+        </p>
+      </div>
+
+      @if (errorMessage) {
+        <div class="error-banner" role="alert">{{ errorMessage }}</div>
+      }
+
+      <div class="form-actions">
+        <a mat-button routerLink="/claims">Cancel</a>
+        <button mat-flat-button color="primary" type="submit" [disabled]="submitting">
+          @if (submitting) {
+            <span class="button-loader" aria-hidden="true"></span>
+          }
+          {{ submitting ? 'Creating draft…' : 'Continue to evidence' }}
+          @if (!submitting) {
+            <span class="button-arrow" aria-hidden="true">→</span>
+          }
+        </button>
+      </div>
+    </form>
+  }
+</section>

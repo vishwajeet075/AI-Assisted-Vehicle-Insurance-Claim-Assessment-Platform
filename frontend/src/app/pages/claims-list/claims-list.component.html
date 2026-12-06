@@ -1,0 +1,149 @@
+<section class="page-heading">
+  <div>
+    <span class="eyebrow">YOUR WORKSPACE</span>
+    <h1>My claims</h1>
+    <p>Keep track of your vehicle claims and what needs your attention.</p>
+  </div>
+  <a mat-flat-button color="primary" routerLink="/claims/new" class="new-claim-button">
+    <span class="plus-mark" aria-hidden="true">+</span>
+    Start a claim
+  </a>
+</section>
+
+<section class="summary-grid" aria-label="Claim summary">
+  <article class="summary-card summary-total">
+    <span class="summary-label">ALL CLAIMS</span>
+    <strong>{{ total }}</strong>
+    <span class="summary-caption">in your workspace</span>
+    <span class="summary-symbol">↗</span>
+  </article>
+  <article class="summary-card">
+    <span class="summary-label">DRAFTS</span>
+    <strong>{{ draftCount }}</strong>
+    <span class="summary-caption">ready for your next step</span>
+    <span class="summary-symbol symbol-gold">✦</span>
+  </article>
+  <article class="summary-card">
+    <span class="summary-label">SUBMITTED</span>
+    <strong>{{ submittedCount }}</strong>
+    <span class="summary-caption">sent for assessment</span>
+    <span class="summary-symbol symbol-blue">✓</span>
+  </article>
+</section>
+
+<section class="claims-section">
+  <div class="section-heading">
+    <div>
+      <h2>Recent claims</h2>
+      <p>Open a claim to review its details and evidence.</p>
+    </div>
+    <div class="filter-tabs" role="group" aria-label="Filter claims">
+      <button type="button" [class.filter-active]="filter === 'all'" (click)="setFilter('all')">
+        All
+      </button>
+      <button
+        type="button"
+        [class.filter-active]="filter === 'draft'"
+        (click)="setFilter('draft')"
+      >
+        Drafts
+      </button>
+      <button
+        type="button"
+        [class.filter-active]="filter === 'submitted'"
+        (click)="setFilter('submitted')"
+      >
+        Submitted
+      </button>
+    </div>
+  </div>
+
+  @if (errorMessage) {
+    <div class="error-banner" role="alert">
+      <span>{{ errorMessage }}</span>
+      <button mat-button type="button" (click)="refresh()">Try again</button>
+    </div>
+  }
+
+  @if (loading) {
+    <div class="loading-state" aria-label="Loading claims">
+      <mat-spinner diameter="34" />
+      <span>Loading your claims…</span>
+    </div>
+  } @else if (claims.length) {
+    <div class="claims-table">
+      <div class="table-header">
+        <span>CLAIM</span>
+        <span>VEHICLE POLICY</span>
+        <span>INCIDENT DATE</span>
+        <span>STATUS</span>
+        <span></span>
+      </div>
+      @for (claim of claims; track claim.id) {
+        <a class="claim-row" [routerLink]="['/claims', claim.id]">
+          <span class="claim-identity">
+            <span class="claim-symbol" aria-hidden="true">C</span>
+            <span>
+              <strong>{{ claim.claim_number }}</strong>
+              <small>Created {{ claim.created_at | date: 'mediumDate' }}</small>
+            </span>
+          </span>
+          <span class="policy-cell">
+            <strong>{{ claim.policy_number }}</strong>
+            <small>Policy number</small>
+          </span>
+          <span class="date-cell">
+            {{ claim.incident_at ? (claim.incident_at | date: 'mediumDate') : 'Not provided' }}
+          </span>
+          <span>
+            <span [class]="'status-pill status-' + claim.status">
+              <span class="status-dot"></span>
+              {{ claimStatusLabel(claim.status) }}
+            </span>
+          </span>
+          <span class="row-arrow" aria-hidden="true">→</span>
+        </a>
+      }
+    </div>
+    <div class="pagination">
+      <span>Page {{ pageNumber }} of {{ pageCount }}</span>
+      <div>
+        <button mat-stroked-button type="button" [disabled]="offset === 0" (click)="previousPage()">
+          Previous
+        </button>
+        <button
+          mat-stroked-button
+          type="button"
+          [disabled]="offset + pageSize >= total"
+          (click)="nextPage()"
+        >
+          Next
+        </button>
+      </div>
+    </div>
+  } @else {
+    <div class="empty-state">
+      <div class="empty-art" aria-hidden="true">
+        <svg viewBox="0 0 64 64" fill="none">
+          <rect x="14" y="12" width="36" height="43" rx="6" />
+          <path d="M23 23h18M23 31h18M23 39h10" />
+          <circle cx="45" cy="45" r="11" />
+          <path d="m42 45 2.2 2.2L48 42" />
+        </svg>
+      </div>
+      <h3>{{ filter === 'all' ? 'Your claim space is ready' : 'No claims in this view' }}</h3>
+      <p>
+        {{
+          filter === 'all'
+            ? 'Start a draft, add a few details, and upload the evidence when you are ready.'
+            : 'Try another filter or start a new claim.'
+        }}
+      </p>
+      @if (filter === 'all') {
+        <a mat-flat-button color="primary" routerLink="/claims/new">Create your first claim</a>
+      } @else {
+        <button mat-stroked-button type="button" (click)="setFilter('all')">Show all claims</button>
+      }
+    </div>
+  }
+</section>
