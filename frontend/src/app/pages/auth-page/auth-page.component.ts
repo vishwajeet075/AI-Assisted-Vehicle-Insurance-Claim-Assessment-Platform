@@ -7,6 +7,7 @@ import { MatInputModule } from '@angular/material/input';
 import { AuthService } from '../../core/auth.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { ExtractedPolicyFacts } from '../../core/models';
+import { environment } from '../../../environments/environment';
 
 @Component({
   selector: 'app-auth-page',
@@ -27,7 +28,7 @@ export class AuthPageComponent {
   private readonly route = inject(ActivatedRoute);
 
   readonly isRegister = this.route.snapshot.data['mode'] === 'register';
-  readonly registrationEnabled = false;
+  readonly registrationEnabled = environment.allowCustomerConfirmedPolicyDemo;
   readonly form = this.formBuilder.nonNullable.group({
     email: ['', [Validators.required, Validators.email, Validators.maxLength(254)]],
     password: ['', [Validators.required, Validators.minLength(12), Validators.maxLength(128)]],

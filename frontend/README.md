@@ -21,7 +21,7 @@ Open `http://localhost:4200`. In the local environment, the backend CORS configu
 
 The API base URL is configured in `src/environments/environment.ts`. Set it to the FastAPI origin if the backend is listening elsewhere. Start the API and configure its MySQL database first; see [`../backend/README.md`](../backend/README.md).
 
-New customer registration and policy upload are paused by default. The page explains that an independent policy-ownership verifier must be configured; existing customers can still sign in. The backend's `create_app(policy_ownership_verifier=...)` injection point accepts a verifier that checks an independent trusted insurer or policyholder source. No such production verifier is included. When one is configured, extracted policy facts still require customer confirmation, and registration supports the three vehicle profiles listed by the API; this is a catalog limitation, not a restriction in the insurance domain.
+In local development, registration is enabled for educational testing: customers upload a policy PDF, review extracted facts, and confirm them. The portal clearly warns that ownership is not independently verified and synthetic documents should be used. The production Angular build disables demo confirmation; backend test and production modes also require an independent verifier through `create_app(policy_ownership_verifier=...)`. Registration supports the three vehicle profiles listed by the API; this is a catalog limitation, not a restriction in the insurance domain.
 
 ## Build and tests
 

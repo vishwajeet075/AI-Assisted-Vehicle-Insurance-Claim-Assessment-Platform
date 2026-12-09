@@ -54,6 +54,19 @@ describe('ReviewQueueComponent', () => {
     expect(getReviewQueue).toHaveBeenCalledWith(0, 20, 'actionable');
     expect(fixture.nativeElement.textContent).toContain('NEEDS MY REVIEW');
     expect(fixture.nativeElement.textContent).toContain('MY DECISIONS');
+    expect(fixture.nativeElement.textContent).toContain('AUTO-APPROVED');
+  });
+
+  it('loads the auto-approved bucket when selected', () => {
+    fixture.componentInstance.selectBucket('auto_approved');
+
+    expect(getReviewQueue).toHaveBeenCalledWith(0, 20, 'auto_approved');
+  });
+
+  it('truncates long UUID claim numbers cleanly for table display', () => {
+    expect(
+      fixture.componentInstance.shortClaimNumber('CLM-70CCC04D76BF4665AD951873FAD16F1E')
+    ).toBe('CLM-70CCC04D…');
   });
 
   it('loads the handled queue separately from actionable cases', () => {
@@ -79,5 +92,48 @@ describe('ReviewQueueComponent', () => {
 
     expect(fixture.nativeElement.textContent).toContain('Claims workspace');
     expect(fixture.nativeElement.textContent).toContain('ADMIN WORKSPACE');
+  });
+
+  it('filters loaded items by search query and risk threshold', () => {
+    fixture.componentInstance.items = [
+      {
+        claim_id: 1,
+        claim_number: 'CLM-100',
+        policy_number: 'POL-1',
+        claim_status: 'under_review',
+        workflow_status: 'review_required',
+        route: 'manual_review',
+        fraud_score: 12,
+        recommended_payout: null,
+        route_reasons: ['Missing reference price'],
+        is_actionable: true,
+        last_decision: null,
+        last_reviewed_at: null,
+        created_at: '2026-01-01T00:00:00',
+        updated_at: '2026-01-01T00:00:00'
+      },
+      {
+        claim_id: 2,
+        claim_number: 'CLM-200',
+        policy_number: 'POL-2',
+        claim_status: 'under_review',
+        workflow_status: 'review_required',
+        route: 'manual_review',
+        fraud_score: 78,
+        recommended_payout: null,
+        route_reasons: ['Uploaded evidence matches another claim'],
+        is_actionable: true,
+        last_decision: null,
+        last_reviewed_at: null,
+        created_at: '2026-01-01T00:00:00',
+        updated_at: '2026-01-01T00:00:00'
+      }
+    ];
+    fixture.componentInstance.riskFilter = 'high';
+    expect(fixture.componentInstance.filteredItems.map((i) => i.claim_number)).toEqual(['CLM-200']);
+
+    fixture.componentInstance.riskFilter = 'all';
+    fixture.componentInstance.searchQuery = 'POL-1';
+    expect(fixture.componentInstance.filteredItems.map((i) => i.claim_number)).toEqual(['CLM-100']);
   });
 });

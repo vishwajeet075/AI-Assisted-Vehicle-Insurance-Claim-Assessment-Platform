@@ -297,7 +297,7 @@ def test_educational_references_fill_gaps_without_overriding_public_prices() -> 
         "part:BUMPER:1",
         "operation:PAINTING:2",
     }
-    assert "not verified market quotations" in result["notes"]
+    assert "advisory catalog references" in result["notes"]
 
 
 def test_seeded_demo_catalog_covers_the_logged_tata_repair_scopes() -> None:

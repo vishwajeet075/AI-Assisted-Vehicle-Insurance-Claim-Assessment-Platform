@@ -338,3 +338,54 @@ def test_fraud_analysis_without_api_key_fails_explicitly() -> None:
         assert error.code == "llm_api_key_missing"
     else:
         raise AssertionError("Missing credentials must not produce a mock analysis.")
+
+
+def test_fraud_analysis_retries_truncated_json_once(monkeypatch) -> None:
+    requests: list[dict] = []
+    responses = [
+        ('{"anomaly_indicators": [], "summary": "truncated', "length"),
+        (
+            json.dumps(
+                {
+                    "anomaly_indicators": [],
+                    "summary": "No supported cross-evidence inconsistencies were identified.",
+                }
+            ),
+            "stop",
+        ),
+    ]
+
+    class FakeCompletions:
+        async def create(self, **kwargs):
+            requests.append(kwargs)
+            content, finish_reason = responses.pop(0)
+            return SimpleNamespace(
+                choices=[
+                    SimpleNamespace(
+                        message=SimpleNamespace(content=content),
+                        finish_reason=finish_reason,
+                    )
+                ]
+            )
+
+    class FakeClient:
+        chat = SimpleNamespace(completions=FakeCompletions())
+
+        async def close(self) -> None:
+            return None
+
+    monkeypatch.setattr("app.workflow.openai_fraud.AsyncOpenAI", lambda **kwargs: FakeClient())
+    agent = OpenAICompatibleFraudAnalysisAgent(
+        api_key=SecretStr("local-test-key"),
+        base_url="https://example.test/v1",
+        model="claude-sonnet-5",
+    )
+
+    try:
+        result = asyncio.run(agent.fraud_analysis(_state()))
+    finally:
+        asyncio.run(agent.aclose())
+
+    assert result["status"] == "succeeded"
+    assert result["anomaly_indicators"] == []
+    assert [request["max_tokens"] for request in requests] == [512, 1024]

@@ -12,6 +12,16 @@ _VEHICLE_CLASSES = {
     ("hyundai", "i20"): "hatchback",
 }
 
+
+def expected_vehicle_class(make: object, model: object) -> str | None:
+    if not isinstance(make, str) or not isinstance(model, str):
+        return None
+    normalized_make = make.strip().casefold()
+    normalized_model = model.strip().casefold()
+    if not normalized_make or not normalized_model:
+        return None
+    return _VEHICLE_CLASSES.get((normalized_make, normalized_model))
+
 _OPERATION_ALIASES = {
     "PANEL_ALIGNMENT": ("PANEL ALIGNMENT", "REAR PANEL ALIGNMENT"),
     "ALIGNMENT": ("ALIGNMENT", "WHEEL ALIGNMENT", "ALIGNMENT CHECK"),
@@ -303,7 +313,7 @@ def _catalog_notes(
         "they are not independently validated by this catalog."
     )
     educational_disclaimer = (
-        " Illustrative educational prices are assumptions, not verified market quotations."
+        " Benchmark ranges for unquoted operations/parts are advisory catalog references."
         if used_educational_references
         else ""
     )

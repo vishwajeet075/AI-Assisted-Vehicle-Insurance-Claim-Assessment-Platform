@@ -5,7 +5,10 @@ from decimal import Decimal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.policies.verification import is_independently_verified_policy
+from app.policies.verification import (
+    CUSTOMER_CONFIRMED_POLICY_STATUS,
+    is_independently_verified_policy,
+)
 from app.repositories.policies import PolicyRepository
 from app.workflow.agents import AgentExecutionError
 from app.workflow.state import ClaimState
@@ -26,11 +29,15 @@ class PolicyFacts:
     vehicle_model: str
     vehicle_year: int
     vehicle_registration: str
+    allow_customer_confirmed_policy_demo: bool = False
 
     @property
     def eligibility(self) -> tuple[bool, list[str]]:
         flags: list[str] = []
-        if not is_independently_verified_policy(self.verification_status):
+        if not is_independently_verified_policy(self.verification_status) and not (
+            self.allow_customer_confirmed_policy_demo
+            and self.verification_status == CUSTOMER_CONFIRMED_POLICY_STATUS
+        ):
             flags.append("policy_ownership_unverified")
         if self.policy_status.casefold() != "active":
             flags.append("policy_not_active")
@@ -66,6 +73,10 @@ class PolicyFacts:
             "coverage_limit_inr": str(self.coverage_limit),
             "deductible_inr": str(self.deductible),
             "verification_status": self.verification_status,
+            "educational_policy_confirmation": (
+                self.allow_customer_confirmed_policy_demo
+                and self.verification_status == CUSTOMER_CONFIRMED_POLICY_STATUS
+            ),
             "zero_depreciation_add_on": self.zero_depreciation,
             "vehicle": {
                 "make": self.vehicle_make,
@@ -76,8 +87,14 @@ class PolicyFacts:
 
 
 class ClaimPolicyFactsLoader:
-    def __init__(self, session_factory: async_sessionmaker[AsyncSession]) -> None:
+    def __init__(
+        self,
+        session_factory: async_sessionmaker[AsyncSession],
+        *,
+        allow_customer_confirmed_policy_demo: bool = False,
+    ) -> None:
         self._session_factory = session_factory
+        self._allow_customer_confirmed_policy_demo = allow_customer_confirmed_policy_demo
 
     async def load(self, state: ClaimState) -> PolicyFacts:
         try:
@@ -106,6 +123,9 @@ class ClaimPolicyFactsLoader:
                     coverage_limit=policy.coverage_limit,
                     deductible=policy.deductible,
                     verification_status=policy.verification_status,
+                    allow_customer_confirmed_policy_demo=(
+                        self._allow_customer_confirmed_policy_demo
+                    ),
                     zero_depreciation=policy.zero_dep,
                     vehicle_make=policy.vehicle_make,
                     vehicle_model=policy.vehicle_model,

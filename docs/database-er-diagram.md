@@ -4,7 +4,7 @@
 
 The current SQLAlchemy models are in `backend/app/db/models.py`; migrations are the schema source of truth. MySQL stores domain records, extracted policy facts, workflow summaries, assessments, review history, timeline events, and evidence metadata. Uploaded bytes are kept separately in local evidence storage. LangGraph checkpoint tables are managed by the MySQL checkpointer and are not application-owned entities in this diagram.
 
-Policy PDFs are customer-submitted evidence. The default application has no independent verifier and pauses public policy upload and registration; if an external verifier is injected, only its approval sets `verification_status=independently_verified`. Seeded demo users intentionally have no password hash and cannot log in. `repair_cost_master` remains as a legacy table but is not seeded or used by the current claim-time repair estimator.
+Policy PDFs are customer-submitted evidence. Local educational mode accepts customer confirmation and stores `verification_status=customer_confirmed`; this is not independent ownership verification. Test and production modes require an injected verifier to set `verification_status=independently_verified`. Seeded demo users intentionally have no password hash and cannot log in. `repair_cost_master` remains as a legacy table but is not seeded or used by the current claim-time repair estimator.
 
 ## 2. Relationship overview
 
@@ -299,7 +299,7 @@ There are no application tables named `notifications`, `audit_logs`, or `estimat
 
 Apply the current schema with Alembic through `head`; use the repeatable seed command for synthetic users, policies, claim-history entries, and repair-reference data. Migrations define the schema, and seed code supplies the local educational fixtures. Do not run destructive data-clearing operations against a shared or production database.
 
-Seeded demo staff/customer data is intentionally non-login unless a password hash is explicitly created through the supported bootstrap flow. Policy eligibility fails closed for legacy or imported records whose verification status is not `independently_verified`.
+Seeded demo staff/customer data is intentionally non-login unless a password hash is explicitly created through the supported bootstrap flow. Local claim assessment accepts customer-confirmed policy ownership for the educational demo only; test and production eligibility fails closed unless the policy is independently verified.
 
 ## 7. Production gaps
 

@@ -109,6 +109,6 @@ flowchart LR
 - Evidence is stored on the local filesystem. Upload validation checks type/signature and size, but does not provide malware scanning. Policy PDFs use text extraction with keyword-based context selection and rendered-page visual extraction when text is insufficient; this is not vector-database RAG.
 - The repair catalog is educational. Public values are observed source listings; fixture ranges are assumptions and must remain clearly labeled.
 - Settlement and fraud scores are portfolio demonstrations, not insurer decisions.
-- Policy upload and registration return `503` by default until an independently trusted verifier is wired through `create_app(policy_ownership_verifier=...)`. PDF extraction and customer confirmation alone never prove policy ownership; eligibility rejects unverified policy records.
+- Local mode permits registration with customer-confirmed policy facts for educational use only; it does not prove ownership. Test and production modes return `503` unless an independently trusted verifier is wired through `create_app(policy_ownership_verifier=...)`.
 
 The implementation is now more authoritative than the original proposed baseline. When code and documentation differ, the code and tests are the acceptance reference, and these documents describe that implemented behavior.

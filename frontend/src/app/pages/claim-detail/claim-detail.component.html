@@ -139,14 +139,14 @@
       <div>
         <strong>{{ isCustomer ? 'Assessment details' : 'Staff case workspace' }}</strong>
         @if (assessmentLoading) {
-          <p>Running the educational claim assessment…</p>
+          <p>Running claim assessment…</p>
         } @else if (assessment) {
           <p>Claim status: <strong>{{ claimStatusLabel(claim.status) }}</strong></p>
           @if (!isCustomer) {
             <p>Assessment status: <strong>{{ assessmentStatusLabel(assessment.status) }}</strong></p>
           }
           @if (!isCustomer && assessment.route) {
-            <p>Recommended route: {{ assessment.route }}</p>
+            <p>Recommended route: {{ assessment.route.replaceAll('_', ' ') }}</p>
           }
           @if (isCustomer && assessment.evidence_request_open && claim.status === 'action_required') {
             <section class="mt-4 rounded-xl border border-amber-200 bg-amber-50 p-3" aria-label="Additional evidence requested">
@@ -166,7 +166,7 @@
             </section>
           }
           @if (!isCustomer && assessment.fraud_score !== null) {
-            <p>Demo risk score: {{ assessment.fraud_score }}/100 (not a fraud probability)</p>
+            <p>Risk score: {{ assessment.fraud_score }}/100</p>
           }
           @if (assessment.market_estimate; as market) {
             <details class="assessment-disclosure" [open]="!isCustomer">
@@ -233,7 +233,7 @@
                         <small>
                           {{ source.scope.replaceAll('_', ' ') }}
                           @if (source.reference_origin === 'educational_fixture') {
-                            · illustrative educational assumption, not a verified market quote
+                            · catalog benchmark
                           }
                           @if (source.price_basis) {
                             · {{ source.price_basis.replaceAll('_', ' ') }}
@@ -301,29 +301,104 @@
               </section>
             </details>
           }
-          @if (!isCustomer) {
-            @for (reason of assessment.route_reasons; track reason) {
-              <p>{{ reason }}</p>
-            }
+          @if (!isCustomer && !assessment.assessment_summary && assessment.route_reasons.length) {
+            <ul class="mt-2 list-disc space-y-1 pl-5 text-sm text-slate-700">
+              @for (reason of assessment.route_reasons; track reason) {
+                <li>{{ reason }}</li>
+              }
+            </ul>
           }
           @if (!isCustomer && assessment.assessment_summary; as summary) {
             <section
               class="staff-assessment-card mt-4 rounded-xl border border-blue-200 bg-blue-50/50 p-4"
               aria-label="AI assessment summary"
             >
-              <h3 class="mb-1">AI-prepared case summary</h3>
+              <h3 class="mb-1">Officer decision brief</h3>
               <p>
-                <strong>Decision support:</strong>
-                {{ aiRecommendationLabel(summary) }}. A staff member makes the claim decision.
+                <strong>Recommended path:</strong>
+                {{ aiRecommendationLabel(summary) }}. Final claim decision rests with the reviewer.
               </p>
-              <details class="assessment-disclosure staff-findings-disclosure">
+              @if (assessment.route_reasons.length) {
+                <div class="mt-3 rounded-lg border border-slate-200 bg-white p-3">
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Review checklist</span>
+                  <ul class="mt-1.5 list-disc space-y-1 pl-5 text-sm text-slate-700">
+                    @for (reason of assessment.route_reasons; track reason) {
+                      <li>{{ reason }}</li>
+                    }
+                  </ul>
+                </div>
+              }
+
+              <div class="mt-3 grid gap-2 sm:grid-cols-2 lg:grid-cols-4" aria-label="Case decision metrics">
+                <div class="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Policy check</span>
+                  <strong class="text-sm text-slate-900">
+                    {{ summary.policy.eligible ? 'Eligible' : 'Needs review' }}
+                  </strong>
+                  @if (summary.policy.coverage_type) {
+                    <span class="block text-xs text-slate-600">{{ summary.policy.coverage_type.replaceAll('_', ' ') }}</span>
+                  }
+                </div>
+                <div class="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Risk profile</span>
+                  <strong class="text-sm text-slate-900">
+                    {{ summary.fraud.score ?? '—' }}/100 {{ summary.fraud.category ? '· ' + summary.fraud.category : '' }}
+                  </strong>
+                  <span class="block text-xs text-slate-600">
+                    {{ (summary.fraud.evidence_risk_signals?.length ?? 0) }} active signal{{ (summary.fraud.evidence_risk_signals?.length ?? 0) === 1 ? '' : 's' }}
+                  </span>
+                </div>
+                <div class="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Garage estimate</span>
+                  <strong class="text-sm text-slate-900">
+                    {{ summary.estimate.reported_amount !== undefined ? ('₹' + (summary.estimate.reported_amount | number: '1.0-2')) : 'Unavailable' }}
+                  </strong>
+                  @if (catalogCoveragePercent(summary) !== null) {
+                    <span class="block text-xs text-slate-600">{{ catalogCoveragePercent(summary) }}% catalog coverage</span>
+                  }
+                </div>
+                <div class="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <span class="block text-[11px] font-semibold uppercase tracking-wide text-slate-500">Est. payout if approved</span>
+                  <strong class="text-sm text-slate-900">
+                    {{ estimatedPayoutPreview(summary) !== null ? ('₹' + (estimatedPayoutPreview(summary)! | number: '1.0-2')) : '—' }}
+                  </strong>
+                  @if (summary.policy.deductible !== undefined) {
+                    <span class="block text-xs text-slate-600">After ₹{{ summary.policy.deductible | number: '1.0-0' }} deductible</span>
+                  }
+                </div>
+              </div>
+
+              @if (summary.claim_history.reused_evidence_matches?.length) {
+                <div class="mt-3 rounded-lg border border-red-200 bg-red-50 p-2.5 text-sm text-red-900" role="alert">
+                  <strong>Cross-claim evidence match:</strong>
+                  Uploaded evidence shares an exact file hash with
+                  @for (match of summary.claim_history.reused_evidence_matches; track match.claim_id; let last = $last) {
+                    <a
+                      class="font-semibold underline hover:text-red-700"
+                      [routerLink]="['/claims', match.claim_id]"
+                      [title]="match.claim_number"
+                    >#{{ match.claim_id }} · {{ shortClaimNumber(match.claim_number) }}</a>
+                    <span> ({{ match.kind }}){{ last ? '' : ', ' }}</span>
+                  }.
+                </div>
+              }
+              @if (summary.estimate.timeline_conflicts?.length) {
+                <div class="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2.5 text-sm text-amber-900" role="alert">
+                  <strong>Timeline conflict:</strong>
+                  @for (conflict of summary.estimate.timeline_conflicts; track conflict.code; let last = $last) {
+                    <span>{{ conflict.message }}{{ last ? '' : ' ' }}</span>
+                  }
+                </div>
+              }
+
+              <details class="assessment-disclosure staff-findings-disclosure" [open]="!isCustomer">
                 <summary>
-                  <span>Open detailed assessment findings</span>
+                  <span>Detailed assessment findings</span>
                   <small>Policy · damage · estimate · risk</small>
                 </summary>
               <div class="grid gap-3 md:grid-cols-2">
                 <article class="rounded-lg border border-slate-200 bg-white p-3">
-                  <h4>Policy verification</h4>
+                  <h4>Policy assessment</h4>
                   <p>Analysis: {{ summary.policy.status }}</p>
                   @if (summary.policy.eligible !== undefined) {
                     <p>Eligibility: {{ summary.policy.eligible ? 'Eligible' : 'Needs review' }}</p>
@@ -340,8 +415,16 @@
                   @if (summary.policy.behavior_flags?.length) {
                     <p>Policy signals: {{ summary.policy.behavior_flags?.join(', ') }}</p>
                   }
+                  @if (summary.policy.verification_status === 'customer_confirmed') {
+                    <p class="text-slate-600">
+                      Policy verification: customer-confirmed
+                    </p>
+                  }
                   @if (summary.policy.coverage_summary) {
                     <p>{{ summary.policy.coverage_summary }}</p>
+                  }
+                  @if (summary.policy.summary_status === 'fallback' && summary.policy.summary_warning) {
+                    <p class="text-amber-800" role="status">{{ summary.policy.summary_warning }}</p>
                   }
                 </article>
                 <article class="rounded-lg border border-slate-200 bg-white p-3">
@@ -355,6 +438,15 @@
                   }
                   @if (summary.damage.damaged_parts?.length) {
                     <p>Parts: {{ summary.damage.damaged_parts?.join(', ') }}</p>
+                  }
+                  @if (summary.damage.impact_zones?.length) {
+                    <p>Impact zones: {{ summary.damage.impact_zones?.join(', ') }}</p>
+                  }
+                  @if (summary.damage.observed_vehicle_class) {
+                    <p>Observed vehicle class: {{ summary.damage.observed_vehicle_class.replaceAll('_', ' ') }}</p>
+                  }
+                  @if (summary.damage.image_quality) {
+                    <p>Photo quality: {{ summary.damage.image_quality.replaceAll('_', ' ') }}</p>
                   }
                 </article>
                 <article class="rounded-lg border border-slate-200 bg-white p-3">
@@ -374,6 +466,13 @@
                       Vehicle identity mismatch: the estimate lists {{ vehicleConflict.document_vehicle }},
                       while the policy covers {{ vehicleConflict.insured_vehicle }}. Verify that this
                       estimate belongs to this claim.
+                    </p>
+                  }
+                  @if (summary.estimate.vehicle_class_conflict; as classConflict) {
+                    <p class="font-semibold text-amber-800" role="alert">
+                      Vehicle class mismatch: photos appear to show a
+                      {{ classConflict.observed_vehicle_class.replaceAll('_', ' ') }}, while the policy
+                      covers a {{ classConflict.expected_vehicle_class.replaceAll('_', ' ') }}.
                     </p>
                   }
                   @if (
@@ -453,9 +552,15 @@
                   <p>
                     Claim-history retrieval: {{ summary.claim_history.status }}
                     @if (summary.claim_history.prior_claim_count !== undefined) {
-                      · {{ summary.claim_history.prior_claim_count }} prior claims found
+                      · {{ summary.claim_history.prior_claim_count }} prior claim{{ summary.claim_history.prior_claim_count === 1 ? '' : 's' }}
+                    }
+                    @if (summary.claim_history.prior_fraud_confirmed_count) {
+                      · {{ summary.claim_history.prior_fraud_confirmed_count }} prior fraud confirmed
                     }
                   </p>
+                  @if (summary.estimate.estimate_date) {
+                    <p>Estimate document date: {{ summary.estimate.estimate_date }}</p>
+                  }
                 </article>
                 <article class="rounded-lg border border-slate-200 bg-white p-3">
                   <h4>Fraud-analysis signals</h4>
@@ -483,19 +588,31 @@
                   @if (summary.fraud.analysis_summary) {
                     <p>{{ summary.fraud.analysis_summary }}</p>
                   }
-                  @if (fraudComponentEntries(summary); as components) {
-                    @if (components.length) {
+                  @if (activeFraudComponents(summary); as activeComponents) {
+                    @if (activeComponents.length) {
                       <p class="mt-2 text-xs text-slate-500">
-                        Signal details; context-only values do not add fraud-score points.
+                        Active signal details; context-only values do not add fraud-score points.
                       </p>
                       <ul class="mt-2">
-                        @for (component of components; track component.key) {
+                        @for (component of activeComponents; track component.key) {
                           <li>
                             {{ component.key }}: {{ component.value | number: '1.0-1' }}/100
                             {{ component.scoreInput ? '(score input)' : '(review context only)' }}
                           </li>
                         }
                       </ul>
+                    }
+                  }
+                  @if (inactiveFraudComponents(summary); as inactiveComponents) {
+                    @if (inactiveComponents.length) {
+                      <details class="mt-2 text-xs text-slate-500">
+                        <summary>Show {{ inactiveComponents.length }} inactive checks (0/100)</summary>
+                        <ul class="mt-1">
+                          @for (component of inactiveComponents; track component.key) {
+                            <li>{{ component.key }}: 0/100</li>
+                          }
+                        </ul>
+                      </details>
                     }
                   }
                 </article>
@@ -599,6 +716,18 @@
                 </p>
               }
               <label for="claims-review-reason">Decision reason</label>
+              <div class="my-2 flex flex-wrap gap-1.5" role="group" aria-label="Quick decision templates">
+                @for (template of claimsOfficerReasonTemplates; track template.label) {
+                  <button
+                    type="button"
+                    class="rounded-full border border-slate-300 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    [disabled]="reviewSubmitting"
+                    (click)="applyReasonTemplate(template.text)"
+                  >
+                    {{ template.label }}
+                  </button>
+                }
+              </div>
               <textarea
                 id="claims-review-reason"
                 class="my-2 block w-full rounded-lg border border-slate-300 p-2"
@@ -608,6 +737,24 @@
                 (input)="setReviewReason($event)"
                 [disabled]="reviewSubmitting"
               ></textarea>
+              @if (canApproveClaim) {
+                <div class="mb-3">
+                  <label class="block text-sm font-medium text-slate-700" for="approved-amount-override">
+                    Adjusted approved repair amount (INR, optional)
+                  </label>
+                  <input
+                    id="approved-amount-override"
+                    type="number"
+                    min="1"
+                    step="0.01"
+                    class="mt-1 block w-full max-w-xs rounded-lg border border-slate-300 p-2 text-sm"
+                    placeholder="Leave blank for standard calculation"
+                    [value]="approvedAmountOverrideInput"
+                    (input)="setApprovedAmountOverride($event)"
+                    [disabled]="reviewSubmitting"
+                  />
+                </div>
+              }
               <div class="flex flex-wrap gap-2">
                 <button
                   mat-flat-button
@@ -663,7 +810,7 @@
               <span class="eyebrow">SETTLEMENT SUMMARY</span>
               <h2>{{ isCustomer ? 'Your payout recommendation' : 'Recommended settlement' }}</h2>
               <p>
-                {{ isCustomer ? 'Calculated using this demo’s simplified settlement rule.' : 'Calculated by the deterministic settlement rule.' }}
+                Calculated from verified repair scope, coverage limit, and deductible.
               </p>
             </div>
             <div class="settlement-total">
@@ -686,6 +833,14 @@
               <span>Approved repair amount</span>
               <strong>{{ settlement.approved_amount === null ? '—' : ('₹' + (settlement.approved_amount | number: '1.0-2')) }}</strong>
             </div>
+            @if (settlement.parts_depreciation !== undefined && settlement.parts_depreciation !== null) {
+              <div>
+                <span>Parts depreciation</span>
+                <strong>
+                  {{ settlement.zero_depreciation_applied ? '₹0 (Zero-dep cover)' : ('−₹' + (settlement.parts_depreciation | number: '1.0-2')) }}
+                </strong>
+              </div>
+            }
             <div>
               <span>Policy limit</span>
               <strong>{{ settlement.coverage_limit === null ? '—' : ('₹' + (settlement.coverage_limit | number: '1.0-2')) }}</strong>
@@ -696,10 +851,7 @@
             </div>
           </div>
           <p class="settlement-disclaimer">
-            This is an educational payout recommendation, not confirmation of a transfer.
-            The demo caps the garage amount at the policy limit and subtracts the deductible;
-            it does not model depreciation, zero-depreciation add-ons, or insurer-specific
-            settlement rules. No payment or disbursement is recorded.
+            {{ settlement.settlement_notes || 'Coverage limit and deductible applied to the approved repair amount.' }}
           </p>
         </section>
       }
@@ -780,9 +932,6 @@
       <div class="description-block">
         <span>WHAT HAPPENED</span>
         <p>{{ claim.description }}</p>
-      </div>
-      <div class="claim-footnote">
-        Mock policy and assessment data · Workflow outputs are educational only
       </div>
     </section>
 

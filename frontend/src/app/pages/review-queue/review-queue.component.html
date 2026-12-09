@@ -28,6 +28,17 @@
     <strong>{{ handledTotal }}</strong>
     <small>Claims you have reviewed</small>
   </button>
+  @if (canSeeAutoApproved) {
+    <button
+      type="button"
+      [class.selected]="selectedBucket === 'auto_approved'"
+      (click)="selectBucket('auto_approved')"
+    >
+      <span>AUTO-APPROVED</span>
+      <strong>{{ autoApprovedTotal }}</strong>
+      <small>Cleared automatically by rules</small>
+    </button>
+  }
   @if (isAdmin) {
     <button
       type="button"
@@ -39,7 +50,7 @@
       <small>Workspace overview</small>
     </button>
   }
-  @if (!isAdmin) {
+  @if (!isAdmin && !canSeeAutoApproved) {
     <p>
       New reviews are assigned by role. Past decisions remain available for follow-up.
     </p>
@@ -54,12 +65,47 @@
 }
 
 <section class="queue-panel" aria-label="Claims">
+  @if (!loading && items.length) {
+    <div class="queue-toolbar">
+      <input
+        type="search"
+        class="queue-search"
+        [value]="searchQuery"
+        (input)="setSearchQuery($event)"
+        placeholder="Filter by claim number, policy, or review reason…"
+        aria-label="Filter claims"
+      />
+      <div class="queue-filter-chips" role="group" aria-label="Filter by risk level">
+        <button
+          type="button"
+          [class.active]="riskFilter === 'all'"
+          (click)="setRiskFilter('all')"
+        >
+          All ({{ items.length }})
+        </button>
+        <button
+          type="button"
+          [class.active]="riskFilter === 'medium_plus'"
+          (click)="setRiskFilter('medium_plus')"
+        >
+          Medium+ (30+)
+        </button>
+        <button
+          type="button"
+          [class.active]="riskFilter === 'high'"
+          (click)="setRiskFilter('high')"
+        >
+          High risk (71+)
+        </button>
+      </div>
+    </div>
+  }
   @if (loading) {
     <div class="queue-loading" aria-label="Loading claims">
       <mat-spinner diameter="34" />
       <span>Loading claims…</span>
     </div>
-  } @else if (items.length) {
+  } @else if (filteredItems.length) {
     <div class="queue-table">
       <div class="queue-table-header">
         <span>CLAIM</span>
@@ -70,31 +116,42 @@
         <span>WORK</span>
         <span></span>
       </div>
-      @for (item of items; track item.claim_id) {
+      @for (item of filteredItems; track item.claim_id) {
         <a class="queue-row" [routerLink]="['/claims', item.claim_id]">
-          <span>
-            <strong>{{ item.claim_number }}</strong>
+          <span class="claim-cell">
+            <strong [title]="item.claim_number">#{{ item.claim_id }} · {{ shortClaimNumber(item.claim_number) }}</strong>
             <small>Submitted {{ item.created_at | date: 'mediumDate' }}</small>
           </span>
-          <span>{{ item.policy_number }}</span>
-          <span class="route-label">{{ routeLabel(item.route) }}</span>
+          <span class="policy-cell" [title]="item.policy_number">{{ item.policy_number }}</span>
+          <span class="route-cell">
+            <span class="route-title">{{ routeLabel(item.route) }}</span>
+            @if (primaryReason(item)) {
+              <small class="route-reason-preview">{{ primaryReason(item) }}</small>
+            }
+          </span>
           <span class="status-label">{{ claimStatusLabel(item.claim_status) }}</span>
           <span class="amount-cell">
             @if (item.fraud_score !== null) {
-              <strong>Demo risk {{ item.fraud_score }}/100</strong>
+              <strong>Risk {{ item.fraud_score }}/100</strong>
             } @else {
               <strong>Risk unavailable</strong>
             }
             <small>
               {{
                 item.recommended_payout === null
-                  ? 'No recommendation yet'
-                  : ('Recommended ₹' + (item.recommended_payout | number: '1.0-2'))
+                  ? 'Pending decision'
+                  : ('Payout ₹' + (item.recommended_payout | number: '1.0-2'))
               }}
             </small>
           </span>
           <span class="status-label">
-            {{ item.is_actionable ? 'Needs action' : decisionLabel(item.last_decision) }}
+            {{
+              item.is_actionable
+                ? 'Needs action'
+                : item.route === 'auto_approve'
+                  ? 'Auto-approved'
+                  : decisionLabel(item.last_decision)
+            }}
             @if (!item.is_actionable && item.last_reviewed_at) {
               <small>{{ item.last_reviewed_at | date: 'mediumDate' }}</small>
             }
@@ -119,6 +176,12 @@
         </button>
       </div>
     </div>
+  } @else if (items.length) {
+    <div class="queue-empty">
+      <span aria-hidden="true">⌕</span>
+      <h2>No matching claims on this page</h2>
+      <p>Clear your search or risk filter to see all loaded claims.</p>
+    </div>
   } @else {
     <div class="queue-empty">
       <span aria-hidden="true">✓</span>
@@ -128,7 +191,9 @@
             ? 'Nothing needs your attention'
             : selectedBucket === 'handled'
               ? 'No decisions in your history yet'
-              : 'No claims yet'
+              : selectedBucket === 'auto_approved'
+                ? 'No auto-approved claims yet'
+                : 'No claims yet'
         }}
       </h2>
       <p>
@@ -137,7 +202,9 @@
             ? 'New claims assigned to your role will appear here.'
             : selectedBucket === 'handled'
               ? 'Claims you review will be saved here for follow-up.'
-              : 'Submitted claims will appear here with their latest assessment results.'
+              : selectedBucket === 'auto_approved'
+                ? 'Claims cleared automatically by rules will appear here for inspection.'
+                : 'Submitted claims will appear here with their latest assessment results.'
         }}
       </p>
     </div>

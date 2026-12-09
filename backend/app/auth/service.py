@@ -15,7 +15,10 @@ from app.auth.roles import Role
 from app.auth.schemas import ConfirmedPolicyFacts
 from app.db.models import Policy, PolicyDocument, User
 from app.policies.fixtures import DEMO_VEHICLES
-from app.policies.verification import INDEPENDENTLY_VERIFIED_POLICY_STATUS
+from app.policies.verification import (
+    CUSTOMER_CONFIRMED_POLICY_STATUS,
+    INDEPENDENTLY_VERIFIED_POLICY_STATUS,
+)
 from app.repositories.users import UserRepository
 
 
@@ -39,10 +42,13 @@ class AuthService:
         self,
         session: AsyncSession,
         policy_ownership_verifier: PolicyOwnershipVerifier | None = None,
+        *,
+        allow_customer_confirmed_policy_demo: bool = False,
     ) -> None:
         self._session = session
         self._users = UserRepository(session)
         self._policy_ownership_verifier = policy_ownership_verifier
+        self._allow_customer_confirmed_policy_demo = allow_customer_confirmed_policy_demo
 
     async def register_customer(
         self,
@@ -51,7 +57,10 @@ class AuthService:
         policy_document_id: int,
         confirmed_policy: ConfirmedPolicyFacts,
     ) -> User:
-        if self._policy_ownership_verifier is None:
+        if (
+            self._policy_ownership_verifier is None
+            and not self._allow_customer_confirmed_policy_demo
+        ):
             raise PolicyOwnershipVerificationUnavailableError
         if await self._users.get_by_email(email) is not None:
             raise EmailAlreadyRegisteredError
@@ -153,11 +162,14 @@ class AuthService:
         if existing_policy is not None:
             raise PolicyAlreadyRegisteredError
 
-        if not await self._policy_ownership_verifier.verify_policy_ownership(
-            registrant_email=email,
-            confirmed_policy=confirmed_policy,
-        ):
-            raise PolicyOwnershipVerificationRejectedError
+        verification_status = CUSTOMER_CONFIRMED_POLICY_STATUS
+        if self._policy_ownership_verifier is not None:
+            if not await self._policy_ownership_verifier.verify_policy_ownership(
+                registrant_email=email,
+                confirmed_policy=confirmed_policy,
+            ):
+                raise PolicyOwnershipVerificationRejectedError
+            verification_status = INDEPENDENTLY_VERIFIED_POLICY_STATUS
 
         user = User(
             email=email,
@@ -204,7 +216,7 @@ class AuthService:
                     source_document_id=document.id,
                     extraction_status="succeeded",
                     extraction_confidence=document.extraction_confidence,
-                    verification_status=INDEPENDENTLY_VERIFIED_POLICY_STATUS,
+                    verification_status=verification_status,
                 )
             )
             await self._session.commit()

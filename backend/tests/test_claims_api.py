@@ -639,6 +639,17 @@ def test_claim_lifecycle_and_role_scoped_access(monkeypatch) -> None:
                         for event in reassessment.json()["timeline_events"]
                     )
 
+                    bad_override = await client.post(
+                        f"/claims/{claim['id']}/assessment/review",
+                        headers=officer_headers,
+                        json={
+                            "decision": "approve",
+                            "reason": "Override exceeds estimate.",
+                            "approved_amount_override": 20000,
+                        },
+                    )
+                    assert bad_override.status_code == 409
+
                     review = await client.post(
                         f"/claims/{claim['id']}/assessment/review",
                         headers=officer_headers,
@@ -650,11 +661,13 @@ def test_claim_lifecycle_and_role_scoped_access(monkeypatch) -> None:
                     assert review.status_code == 200
                     assert review.json()["status"] == "completed"
                     assert review.json()["route"] == "reviewer_approved"
-                    assert review.json()["recommended_payout"] == 14000
+                    assert review.json()["recommended_payout"] == 8000
                     assert review.json()["settlement"]["reported_amount"] == 15000
-                    assert review.json()["settlement"]["approved_amount"] == 15000
+                    assert review.json()["settlement"]["approved_amount"] == 9000
+                    assert review.json()["settlement"]["parts_depreciation"] == 6000
+                    assert review.json()["settlement"]["zero_depreciation_applied"] is False
                     assert review.json()["settlement"]["deductible"] == 1000
-                    assert review.json()["settlement"]["recommended_payout"] == 14000
+                    assert review.json()["settlement"]["recommended_payout"] == 8000
                     assert [entry["decision"] for entry in review.json()["review_history"]] == [
                         "refer_fraud",
                         "not_fraud",
@@ -675,7 +688,7 @@ def test_claim_lifecycle_and_role_scoped_access(monkeypatch) -> None:
                     )
                     assert customer_approved_assessment.json()["settlement"][
                         "recommended_payout"
-                    ] == 14000
+                    ] == 8000
                     assert customer_approved_assessment.json()["review_history"] == []
                     assert customer_approved_assessment.json()["fraud_score"] is None
                     approved_claim = await client.get(

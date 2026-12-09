@@ -107,6 +107,52 @@ class EvidenceRepository:
         )
         return result.scalar_one_or_none() is not None
 
+    async def find_reused_evidence_matches(
+        self,
+        claim_id: int,
+    ) -> list[dict[str, object]]:
+        """Return other claims that share an identical uploaded image or document hash."""
+        matches: list[dict[str, object]] = []
+        image_hashes = select(ClaimImage.sha256).where(ClaimImage.claim_id == claim_id)
+        image_rows = await self._session.execute(
+            select(Claim.id, Claim.claim_number, ClaimImage.sha256)
+            .join(ClaimImage, ClaimImage.claim_id == Claim.id)
+            .where(ClaimImage.claim_id != claim_id, ClaimImage.sha256.in_(image_hashes))
+            .distinct()
+            .limit(10)
+        )
+        for other_claim_id, claim_number, _sha256 in image_rows.all():
+            matches.append(
+                {
+                    "claim_id": int(other_claim_id),
+                    "claim_number": str(claim_number),
+                    "kind": "image",
+                }
+            )
+
+        document_hashes = select(ClaimDocument.sha256).where(
+            ClaimDocument.claim_id == claim_id
+        )
+        document_rows = await self._session.execute(
+            select(Claim.id, Claim.claim_number, ClaimDocument.sha256)
+            .join(ClaimDocument, ClaimDocument.claim_id == Claim.id)
+            .where(
+                ClaimDocument.claim_id != claim_id,
+                ClaimDocument.sha256.in_(document_hashes),
+            )
+            .distinct()
+            .limit(10)
+        )
+        for other_claim_id, claim_number, _sha256 in document_rows.all():
+            matches.append(
+                {
+                    "claim_id": int(other_claim_id),
+                    "claim_number": str(claim_number),
+                    "kind": "document",
+                }
+            )
+        return matches
+
     async def has_required_submission_evidence(self, claim_id: int) -> bool:
         image_id = await self._session.scalar(
             select(ClaimImage.id).where(ClaimImage.claim_id == claim_id).limit(1)
@@ -161,3 +207,22 @@ class ClaimHistoryRepository:
             or 0
         )
         return historical_count + resolved_claim_count
+
+    async def count_fraud_confirmed_for_customer(
+        self,
+        customer_id: int,
+        *,
+        current_claim_id: int,
+    ) -> int:
+        return int(
+            await self._session.scalar(
+                select(func.count())
+                .select_from(Claim)
+                .where(
+                    Claim.customer_id == customer_id,
+                    Claim.id != current_claim_id,
+                    Claim.status == "fraud_confirmed",
+                )
+            )
+            or 0
+        )

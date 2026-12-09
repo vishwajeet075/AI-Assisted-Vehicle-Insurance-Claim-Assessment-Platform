@@ -111,12 +111,21 @@ class ClaimService:
                 and run.status == "review_required"
                 and run.route in {"manual_review", "fraud_cleared_review"}
             )
+            is_auto_approved = (
+                claim.status == "approved"
+                and run.route == "auto_approve"
+            )
             is_unclassified_failure = (
                 claim.status == "under_review"
                 and run.status in {"failed", "failed_validation"}
                 and run.route is None
             )
-            if not (is_manual_review or is_unclassified_failure or previously_reviewed):
+            if not (
+                is_manual_review
+                or is_auto_approved
+                or is_unclassified_failure
+                or previously_reviewed
+            ):
                 raise ClaimNotFoundError
         elif user.role == Role.FRAUD_INVESTIGATOR.value:
             is_fraud_review = (

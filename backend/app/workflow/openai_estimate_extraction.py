@@ -2,6 +2,7 @@ import asyncio
 import base64
 import math
 import warnings
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from io import BytesIO
 from typing import Literal, Protocol
@@ -22,7 +23,11 @@ from pydantic import (
 from app.workflow.agents import AgentExecutionError
 from app.workflow.evidence_documents import EstimateDocument
 from app.workflow.model_output import unwrap_json_fence
-from app.workflow.parts import normalize_detected_part, supported_part_keys
+from app.workflow.parts import (
+    mentioned_part_keys,
+    normalize_detected_part,
+    supported_part_keys,
+)
 from app.workflow.repair_costs import RepairCostCatalog
 from app.workflow.state import ClaimState, EstimateExtractionResult
 from app.workflow.tracing import provider_error_details, trace_agent_event
@@ -41,16 +46,25 @@ Do not invent missing values, repair prices, policy coverage, fraud conclusions,
 settlement decisions. Return currency as INR and monetary values as JSON numbers in
 rupees, without currency symbols or separators. Include every charge, tax, and
 discount line in line_items; represent discounts as negative line_total values.
-Return a JSON object with garage_name, currency, grand_total, confidence, and
-line_items. Also return document_vehicle with the make, model, and year explicitly
-printed on the estimate, using null for any field that is not present. Never copy
-the insured vehicle into document_vehicle or infer missing identity fields.
+Return a JSON object with garage_name, currency, grand_total, confidence,
+estimate_date, document_incident_date, and line_items. Return estimate_date and
+document_incident_date as YYYY-MM-DD when printed on the document, or null.
+Also return document_vehicle with make, model, year, and registration explicitly
+printed on the estimate, using null for any field that is not present. In
+document_vehicle.model, put only the base model name (for example "Nexon",
+"i20", or "Baleno") without trim, variant, or fuel suffixes such as XZ+,
+Magna, Petrol, or Diesel. Never copy the insured vehicle into document_vehicle
+or infer missing identity fields.
 Each line item must include description, category, normalized_part_key,
 quantity, unit_amount, line_total, confidence, and source_page. Use null for unknown
 optional values. Every confidence must be a JSON number from 0 to 1, for example
 0.85. Never use words such as high or low, and never use percent strings such as 95%.
 Categories are part, labor, paint, tax, fee, discount, or other.
-normalized_part_key must be an exact supported part key from the user prompt, or null.
+When a part, labor, paint, or other repair line specifically targets a supported
+vehicle part (for example, "Front fender repair and repaint" -> "FENDER"), set
+normalized_part_key to that exact supported part key from the user prompt;
+otherwise use null (including for general operations such as wheel alignment
+or panel blending).
 """.strip()
 
 
@@ -166,6 +180,29 @@ class _DocumentVehicle(BaseModel):
     make: str | None = Field(default=None, max_length=80)
     model: str | None = Field(default=None, max_length=80)
     year: int | None = Field(default=None, ge=1950, le=2100)
+    registration: str | None = Field(default=None, max_length=32)
+
+
+def _parse_optional_date(value: object) -> date | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except ValueError:
+        pass
+    for fmt in ("%d %b %Y", "%d %B %Y", "%d/%m/%Y", "%d-%m-%Y", "%Y/%m/%d"):
+        try:
+            return datetime.strptime(text, fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 class _EstimateDocumentOutput(BaseModel):
@@ -183,6 +220,14 @@ class _EstimateDocumentOutput(BaseModel):
     document_vehicle: _DocumentVehicle | None = Field(
         default=None,
         validation_alias=AliasChoices("document_vehicle", "vehicle"),
+    )
+    estimate_date: date | None = Field(
+        default=None,
+        validation_alias=AliasChoices("estimate_date", "quote_date", "date"),
+    )
+    document_incident_date: date | None = Field(
+        default=None,
+        validation_alias=AliasChoices("document_incident_date", "incident_date"),
     )
     currency: Literal["INR"] = Field(validation_alias=AliasChoices("currency", "currency_code"))
     grand_total: Decimal = Field(
@@ -218,6 +263,11 @@ class _EstimateDocumentOutput(BaseModel):
         if normalized in {"inr", "₹", "rupee", "rupees", "rs"}:
             return "INR"
         return value
+
+    @field_validator("estimate_date", "document_incident_date", mode="before")
+    @classmethod
+    def normalize_optional_date(cls, value: object) -> date | None:
+        return _parse_optional_date(value)
 
     @field_validator("confidence", mode="before")
     @classmethod
@@ -442,12 +492,17 @@ class OpenAICompatibleEstimateExtractionAgent:
             )
 
         line_items = []
+        supported_part_set = set(supported_parts)
         for item in parsed.line_items:
             part_key = (
-                normalize_detected_part(item.normalized_part_key, set(supported_parts))
+                normalize_detected_part(item.normalized_part_key, supported_part_set)
                 if item.normalized_part_key
                 else None
             )
+            if part_key is None and item.category not in {"part", "tax", "discount"}:
+                mentioned = mentioned_part_keys(item.description, supported_part_set)
+                if len(mentioned) == 1:
+                    part_key = mentioned[0]
             line_items.append(
                 {
                     "description": item.description,
@@ -477,6 +532,14 @@ class OpenAICompatibleEstimateExtractionAgent:
                 parsed.document_vehicle.model_dump(exclude_none=True)
                 if parsed.document_vehicle is not None
                 and parsed.document_vehicle.model_dump(exclude_none=True)
+                else None
+            ),
+            "estimate_date": (
+                parsed.estimate_date.isoformat() if parsed.estimate_date is not None else None
+            ),
+            "document_incident_date": (
+                parsed.document_incident_date.isoformat()
+                if parsed.document_incident_date is not None
                 else None
             ),
             "confidence": parsed.confidence,

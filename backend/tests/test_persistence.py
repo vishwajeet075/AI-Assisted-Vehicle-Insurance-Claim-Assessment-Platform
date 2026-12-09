@@ -450,6 +450,7 @@ def test_claim_and_evidence_models_persist_with_repository_access() -> None:
                     officer_actionable_total,
                     officer_handled_total,
                     officer_all_total,
+                    _officer_auto_approved_total,
                 ) = await WorkflowRunRepository(session).list_review_queue(
                     role="claims_officer",
                     reviewer_id=customer.id,
@@ -463,6 +464,7 @@ def test_claim_and_evidence_models_persist_with_repository_access() -> None:
                     investigator_actionable_total,
                     investigator_handled_total,
                     investigator_all_total,
+                    _investigator_auto_approved_total,
                 ) = await WorkflowRunRepository(session).list_review_queue(
                     role="fraud_investigator",
                     reviewer_id=customer.id,

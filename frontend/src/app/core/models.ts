@@ -115,11 +115,12 @@ export interface ReviewQueuePage {
   actionable_total: number;
   handled_total: number;
   all_total: number;
+  auto_approved_total?: number;
   limit: number;
   offset: number;
 }
 
-export type ReviewQueueBucket = 'actionable' | 'handled' | 'all';
+export type ReviewQueueBucket = 'actionable' | 'handled' | 'auto_approved' | 'all';
 
 export interface ClaimCreateRequest {
   policy_number: string;
@@ -214,22 +215,34 @@ export interface ClaimAssessmentSummary {
   policy: {
     status: string;
     eligible?: boolean;
+    verification_status?: string | null;
     coverage_type?: string;
     coverage_limit?: number;
     deductible?: number;
     zero_depreciation?: boolean;
     behavior_flags?: string[];
     coverage_summary?: string;
+    summary_status?: 'succeeded' | 'fallback';
+    summary_warning?: string;
   };
   damage: {
     status: string;
     damaged_parts?: string[];
     severity?: string;
     confidence?: number;
+    impact_zones?: string[];
+    observed_vehicle_class?: string;
+    image_quality?: string;
   };
   claim_history: {
     status: string;
     prior_claim_count?: number;
+    prior_fraud_confirmed_count?: number;
+    reused_evidence_matches?: Array<{
+      claim_id: number;
+      claim_number: string;
+      kind: string;
+    }>;
   };
   estimate: {
     status: string;
@@ -261,6 +274,16 @@ export interface ClaimAssessmentSummary {
       insured_vehicle: string;
       mismatched_fields: string[];
     } | null;
+    vehicle_class_conflict?: {
+      observed_vehicle_class: string;
+      expected_vehicle_class: string;
+    } | null;
+    timeline_conflicts?: Array<{
+      code: string;
+      message: string;
+    }>;
+    estimate_date?: string | null;
+    document_incident_date?: string | null;
     partial_reference_overrun?: number | null;
     summary?: string;
   };
@@ -304,6 +327,9 @@ export interface SettlementSummary {
   deductible: number | null;
   recommended_payout: number | null;
   rule_version: string | null;
+  parts_depreciation?: number | null;
+  zero_depreciation_applied?: boolean | null;
+  settlement_notes?: string | null;
 }
 
 export interface ClaimAssessment {

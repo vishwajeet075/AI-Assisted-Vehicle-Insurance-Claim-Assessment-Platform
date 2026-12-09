@@ -74,6 +74,7 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
   reviewSubmitting = false;
   retryingAssessment = false;
   reviewReason = '';
+  approvedAmountOverrideInput = '';
   reviewError = '';
   reviewMessage = '';
   uploadMessage = '';
@@ -188,7 +189,7 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     }
     if (this.claim?.status === 'approved') {
       return this.assessment?.settlement?.status === 'succeeded'
-        ? 'A payout recommendation is ready. This demo does not record or send payments.'
+        ? 'Your payout calculation is ready.'
         : 'Your approval is recorded. Settlement details will appear here when available.';
     }
     if (this.claim?.status === 'under_review') {
@@ -263,6 +264,65 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
 
   setReviewReason(event: Event): void {
     this.reviewReason = (event.target as HTMLTextAreaElement).value;
+  }
+
+  setApprovedAmountOverride(event: Event): void {
+    this.approvedAmountOverrideInput = (event.target as HTMLInputElement).value;
+  }
+
+  parsedApprovedAmountOverride(): number | null {
+    const trimmed = this.approvedAmountOverrideInput.trim();
+    if (!trimmed) {
+      return null;
+    }
+    const numeric = Number(trimmed);
+    return Number.isFinite(numeric) ? numeric : Number.NaN;
+  }
+
+  applyReasonTemplate(template: string): void {
+    this.reviewReason = template;
+  }
+
+  readonly claimsOfficerReasonTemplates: Array<{ label: string; text: string }> = [
+    {
+      label: 'Approve verified scope',
+      text: 'Verified policy eligibility, damage photos, and itemized repair scope. Approved for settlement.'
+    },
+    {
+      label: 'Request itemized clarification',
+      text: 'Please upload clearer damage photos and an updated itemized estimate confirming provisional scopes.'
+    },
+    {
+      label: 'Refer for fraud review',
+      text: 'Cross-evidence inconsistencies require specialist fraud investigation before a payout decision.'
+    },
+    {
+      label: 'Reject unsupported claim',
+      text: 'Claim does not meet coverage or evidence requirements after manual review.'
+    }
+  ];
+
+  estimatedPayoutPreview(summary: ClaimAssessmentSummary): number | null {
+    const reported = summary.estimate.reported_amount;
+    const limit = summary.policy.coverage_limit;
+    const deductible = summary.policy.deductible;
+    if (
+      reported === undefined ||
+      reported === null ||
+      limit === undefined ||
+      deductible === undefined
+    ) {
+      return null;
+    }
+    return Math.max(0, Math.min(reported, limit) - deductible);
+  }
+
+  catalogCoveragePercent(summary: ClaimAssessmentSummary): number | null {
+    const coverage = summary.estimate.evidence_coverage;
+    if (coverage === undefined || coverage === null) {
+      return null;
+    }
+    return Math.round(coverage * 100);
   }
 
   claimStatusLabel(status: Claim['status']): string {
@@ -575,6 +635,7 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
         };
       }
       this.reviewReason = '';
+      this.approvedAmountOverrideInput = '';
       this.reviewMessage =
         decision === 'fraud_confirmed'
           ? 'Fraud was confirmed. The claim is now closed as fraud confirmed.'
@@ -596,12 +657,35 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     ) {
       return;
     }
+    const overrideAmount =
+      decision === 'approve' ? this.parsedApprovedAmountOverride() : null;
+    if (overrideAmount !== null) {
+      if (Number.isNaN(overrideAmount) || overrideAmount <= 0) {
+        this.reviewError = 'Adjusted approved amount must be greater than zero.';
+        return;
+      }
+      const reportedAmount = this.assessment?.assessment_summary?.estimate.reported_amount;
+      if (
+        reportedAmount !== undefined &&
+        reportedAmount !== null &&
+        overrideAmount > reportedAmount
+      ) {
+        this.reviewError =
+          'Adjusted approved amount cannot exceed the garage estimate total.';
+        return;
+      }
+    }
     this.reviewSubmitting = true;
     this.reviewError = '';
     this.reviewMessage = '';
     try {
       this.assessment = await firstValueFrom(
-        this.api.reviewClaimAssessment(this.claimId, decision, this.reviewReason.trim())
+        this.api.reviewClaimAssessment(
+          this.claimId,
+          decision,
+          this.reviewReason.trim(),
+          overrideAmount
+        )
       );
       if (this.claim) {
         let nextStatus: Claim['status'] = 'under_review';
@@ -623,6 +707,7 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
         };
       }
       this.reviewReason = '';
+      this.approvedAmountOverrideInput = '';
       this.reviewMessage =
         decision === 'refer_fraud'
           ? 'The claim was referred to the fraud investigator. It remains under review.'
@@ -693,6 +778,26 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
         'corroborated_evidence_risk_floor'
       ].includes(key)
     }));
+  }
+
+  activeFraudComponents(
+    summary: ClaimAssessmentSummary
+  ): { key: string; value: number; scoreInput: boolean }[] {
+    return this.fraudComponentEntries(summary).filter(
+      (entry) => entry.scoreInput || entry.value > 0
+    );
+  }
+
+  inactiveFraudComponents(
+    summary: ClaimAssessmentSummary
+  ): { key: string; value: number; scoreInput: boolean }[] {
+    return this.fraudComponentEntries(summary).filter(
+      (entry) => !entry.scoreInput && entry.value === 0
+    );
+  }
+
+  shortClaimNumber(claimNumber: string): string {
+    return claimNumber.length <= 14 ? claimNumber : claimNumber.slice(0, 12) + '…';
   }
 
   async deleteDraftClaim(): Promise<void> {

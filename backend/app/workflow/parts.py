@@ -83,3 +83,22 @@ def part_search_terms(value: str) -> set[str]:
         if canonical_part_key(target) == canonical
     )
     return terms
+
+
+def mentioned_part_keys(
+    description: str,
+    supported_parts: set[str] | None = None,
+) -> list[str]:
+    """Return canonical supported part keys explicitly named in a repair line."""
+    normalized = re.sub(r"[^a-z0-9]+", " ", description.casefold()).strip()
+    if not normalized:
+        return []
+    candidates = sorted(supported_parts or SUPPORTED_PART_KEYS)
+    matched: list[str] = []
+    for part in candidates:
+        terms = part_search_terms(part)
+        if any(re.search(rf"\b{re.escape(term)}s?\b", normalized) for term in terms):
+            if part == "WHEEL" and re.search(r"\bwheel\s+alignment\b", normalized):
+                continue
+            matched.append(part)
+    return matched

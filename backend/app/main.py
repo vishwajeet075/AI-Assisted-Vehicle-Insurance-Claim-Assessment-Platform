@@ -66,13 +66,19 @@ def create_app(
                         session_factory,
                         LocalEvidenceStorage(settings.evidence_storage_path),
                     ),
+                    part_catalog_loader=repair_cost_loader.load,
                     trace_enabled=settings.agent_trace_enabled,
                 ),
                 policy_interpretation_adapter=OpenAICompatiblePolicyInterpretationAgent(
                     api_key=settings.llm_api_key,
                     base_url=settings.llm_base_url,
                     model=settings.policy_interpretation_model,
-                    policy_loader=ClaimPolicyFactsLoader(session_factory).load,
+                    policy_loader=ClaimPolicyFactsLoader(
+                        session_factory,
+                        allow_customer_confirmed_policy_demo=(
+                            settings.environment == "local"
+                        ),
+                    ).load,
                     trace_enabled=settings.agent_trace_enabled,
                 ),
                 estimate_extraction_adapter=OpenAICompatibleEstimateExtractionAgent(
@@ -121,6 +127,9 @@ def create_app(
 
     application = FastAPI(title=settings.app_name, lifespan=lifespan)
     application.state.policy_ownership_verifier = policy_ownership_verifier
+    application.state.allow_customer_confirmed_policy_demo = (
+        settings.environment == "local"
+    )
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,

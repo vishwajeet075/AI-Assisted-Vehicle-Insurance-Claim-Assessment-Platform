@@ -24,3 +24,9 @@ class PolicyOwnershipVerifier(Protocol):
 
 def get_policy_ownership_verifier(request: Request) -> PolicyOwnershipVerifier | None:
     return getattr(request.app.state, "policy_ownership_verifier", None)
+
+
+def allow_customer_confirmed_policy_demo(request: Request) -> bool:
+    return bool(
+        getattr(request.app.state, "allow_customer_confirmed_policy_demo", False)
+    )

@@ -18,7 +18,7 @@ class Settings(BaseSettings):
     )
 
     app_name: str = "Vehicle Claim Assessment API"
-    environment: Literal["local", "test"] = "local"
+    environment: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     database_url: SecretStr | None = None
     jwt_secret: SecretStr | None = None

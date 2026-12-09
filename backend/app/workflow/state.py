@@ -45,12 +45,16 @@ class IntakeResult(AgentResult):
 
 class PolicyResult(AgentResult):
     eligible: NotRequired[bool]
+    verification_status: NotRequired[str | None]
     coverage_type: NotRequired[str]
     coverage_limit: NotRequired[float]
     deductible: NotRequired[float]
     behavior_flags: NotRequired[list[str]]
     zero_depreciation: NotRequired[bool]
     coverage_summary: NotRequired[str]
+    summary_status: NotRequired[Literal["succeeded", "fallback"]]
+    summary_warning: NotRequired[str]
+    summary_error: NotRequired[str]
 
 
 class DamageResult(AgentResult):
@@ -58,6 +62,11 @@ class DamageResult(AgentResult):
     severity: NotRequired[Literal["minor", "moderate", "severe", "unknown"]]
     confidence: NotRequired[float]
     repair_cost_version: NotRequired[str]
+    impact_zones: NotRequired[list[Literal["front", "rear", "left", "right", "top"]]]
+    observed_vehicle_class: NotRequired[
+        Literal["hatchback", "compact_suv", "sedan", "suv", "unknown"]
+    ]
+    image_quality: NotRequired[Literal["clear", "low_light_or_blurry", "occluded"]]
 
 
 class EstimateLineItem(TypedDict):
@@ -79,6 +88,8 @@ class EstimateExtractionResult(AgentResult):
     extraction_method: NotRequired[str]
     garage_name: NotRequired[str | None]
     document_vehicle: NotRequired[dict[str, str | int] | None]
+    estimate_date: NotRequired[str | None]
+    document_incident_date: NotRequired[str | None]
     confidence: NotRequired[float]
     line_items: NotRequired[list[EstimateLineItem]]
     page_count: NotRequired[int]
@@ -115,6 +126,8 @@ class MarketEstimateResult(AgentResult):
 
 class ClaimHistoryResult(AgentResult):
     prior_claim_count: NotRequired[int]
+    prior_fraud_confirmed_count: NotRequired[int]
+    reused_evidence_matches: NotRequired[list[dict[str, object]]]
 
 
 class EstimateValidationResult(AgentResult):
@@ -142,6 +155,8 @@ class EstimateValidationResult(AgentResult):
     summary_status: NotRequired[Literal["succeeded", "failed"]]
     summary_error: NotRequired[str]
     document_vehicle_conflict: NotRequired[dict[str, str | list[str]] | None]
+    vehicle_class_conflict: NotRequired[dict[str, str] | None]
+    timeline_conflicts: NotRequired[list[dict[str, str]]]
     partial_reference_overrun: NotRequired[float | None]
     evidence_risk_signals: NotRequired[list[str]]
     line_comparisons: NotRequired[list[dict[str, object]]]
@@ -168,6 +183,10 @@ class SettlementResult(AgentResult):
     recommended_payout: NotRequired[float]
     currency: NotRequired[str]
     rule_version: NotRequired[str]
+    parts_depreciation: NotRequired[float]
+    zero_depreciation_applied: NotRequired[bool]
+    approved_amount_override: NotRequired[float]
+    settlement_notes: NotRequired[str]
 
 
 class ReviewRequest(TypedDict):
@@ -191,6 +210,7 @@ class ReviewDecisionState(TypedDict):
     reviewer_role: NotRequired[str]
     recommended_route: NotRequired[ClaimRoute]
     evidence_snapshot: NotRequired[dict[str, list[int]] | None]
+    approved_amount_override: NotRequired[float | None]
 
 
 class ClaimState(TypedDict):

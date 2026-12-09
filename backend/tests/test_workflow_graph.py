@@ -5,7 +5,7 @@ from langgraph.checkpoint.memory import MemorySaver
 from langgraph.types import Command
 
 from app.workflow.agents import AgentExecutionError, MockClaimAgents
-from app.workflow.graph import build_claim_graph
+from app.workflow.graph import _risk_score_unavailable_reason, build_claim_graph
 from app.workflow.repair_costs import RepairCostCatalog, RepairPriceReference
 from app.workflow.schemas import ClaimWorkflowInput
 from app.workflow.service import _build_assessment_summary
@@ -36,6 +36,23 @@ def _workflow_input(
 
 def _config() -> dict:
     return {"configurable": {"thread_id": "thread-41"}}
+
+
+def test_risk_score_reason_identifies_failed_signal_not_estimate_gap() -> None:
+    reason = _risk_score_unavailable_reason(
+        {
+            "policy_result": {"status": "failed"},
+            "damage_result": {"status": "succeeded"},
+            "claim_history": {"status": "succeeded"},
+            "fraud_analysis": {"status": "succeeded"},
+            "estimate_validation": {"status": "succeeded", "comparison_status": "incomplete"},
+        }
+    )
+
+    assert reason == (
+        "Fraud risk score unavailable because required signals are incomplete: "
+        "policy verification."
+    )
 
 
 def test_low_risk_workflow_runs_parallel_analysis_and_settlement() -> None:
@@ -1145,3 +1162,318 @@ def test_unpriced_assessed_part_routes_to_review_instead_of_partial_total() -> N
     assert "expected_amount" not in estimate
     assert result["route"] == "manual_review"
     assert any(error["code"] == "repair_cost_not_found" for error in result["errors"])
+
+
+def test_image_comparison_recognizes_non_part_fender_repair_line() -> None:
+    class FrontCollisionDamageAgent(MockClaimAgents):
+        async def damage_assessment(self, state):
+            return {
+                "status": "succeeded",
+                "damaged_parts": ["BUMPER", "FENDER", "HEADLIGHT", "HOOD", "WINDSHIELD"],
+                "severity": "severe",
+                "confidence": 0.95,
+            }
+
+    class FrontCollisionEstimateExtractor:
+        async def estimate_extraction(self, state):
+            return {
+                "status": "succeeded",
+                "reported_amount": 65_200.0,
+                "manual_reported_amount": 65_200.0,
+                "currency": "INR",
+                "extraction_method": "pdf_vision_llm",
+                "confidence": 0.95,
+                "line_items": [
+                    {
+                        "description": "Front bumper cover and lower grille set replacement",
+                        "category": "part",
+                        "normalized_part_key": "BUMPER",
+                        "quantity": 1.0,
+                        "unit_amount": 18_400.0,
+                        "line_total": 18_400.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                    {
+                        "description": "Bonnet panel assembly replacement",
+                        "category": "part",
+                        "normalized_part_key": "HOOD",
+                        "quantity": 1.0,
+                        "unit_amount": 22_800.0,
+                        "line_total": 22_800.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                    {
+                        "description": "Headlamp assembly replacement - side to confirm",
+                        "category": "part",
+                        "normalized_part_key": "HEADLIGHT",
+                        "quantity": 1.0,
+                        "unit_amount": 14_500.0,
+                        "line_total": 14_500.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                    {
+                        "description": "Front fender repair and repaint - side to confirm",
+                        "category": "other",
+                        "normalized_part_key": None,
+                        "quantity": 1.0,
+                        "unit_amount": 9_500.0,
+                        "line_total": 9_500.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                ],
+            }
+
+        async def aclose(self):
+            return None
+
+    class PartialMarketEstimator:
+        model = "test-market-model"
+        prompt_version = "test"
+
+        async def estimate_market_repair_cost(self, state):
+            return {
+                "status": "succeeded",
+                "expected_min": 12_502.0,
+                "expected_max": 15_889.0,
+                "evidence_coverage": 1.0,
+                "cost_breakdown": {
+                    "parts": {"minimum": 10_302.0, "maximum": 11_089.0},
+                    "other": {"minimum": 2_200.0, "maximum": 4_800.0},
+                },
+                "sources": [{"source_id": "bumper-1", "scope": "part:BUMPER:1"}],
+                "uncovered_scopes": [],
+            }
+
+        async def aclose(self):
+            return None
+
+    agents = FrontCollisionDamageAgent(
+        estimate_extraction_adapter=FrontCollisionEstimateExtractor(),
+        market_repair_estimator_adapter=PartialMarketEstimator(),
+    )
+    graph = build_claim_graph(agents, MemorySaver(), market_research_enabled=True)
+
+    result = asyncio.run(
+        graph.ainvoke(
+            _workflow_input(reported_repair_amount=65_200.0),
+            config=_config(),
+        )
+    )
+
+    estimate = result["estimate_validation"]
+    assert estimate["image_parts_not_on_estimate"] == ["WINDSHIELD"]
+    assert estimate["estimate_parts_not_image_confirmed"] == []
+    assert any("WINDSHIELD" in reason for reason in result["route_reasons"])
+
+
+def test_reused_evidence_and_timeline_and_registration_conflicts_flag_review() -> None:
+    class ConflictingExtractor:
+        async def estimate_extraction(self, state):
+            return {
+                "status": "succeeded",
+                "reported_amount": 15_000.0,
+                "manual_reported_amount": 15_000.0,
+                "currency": "INR",
+                "extraction_method": "pdf_vision_llm",
+                "confidence": 0.95,
+                "document_vehicle": {
+                    "make": "Hyundai",
+                    "model": "i20",
+                    "year": 2020,
+                    "registration": "MH99ZZ0000",
+                },
+                "estimate_date": "2026-11-10",
+                "document_incident_date": "2026-11-15",
+                "line_items": [
+                    {
+                        "description": "Front bumper replacement",
+                        "category": "part",
+                        "normalized_part_key": "BUMPER",
+                        "quantity": 1.0,
+                        "unit_amount": 15_000.0,
+                        "line_total": 15_000.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    }
+                ],
+            }
+
+        async def aclose(self):
+            return None
+
+    class ReusedEvidenceHistoryAgent(MockClaimAgents):
+        async def claim_history(self, state):
+            return {
+                "status": "succeeded",
+                "prior_claim_count": 1,
+                "prior_fraud_confirmed_count": 1,
+                "reused_evidence_matches": [
+                    {"claim_id": 9, "claim_number": "CLM-000009", "kind": "image"}
+                ],
+            }
+
+    agents = ReusedEvidenceHistoryAgent(estimate_extraction_adapter=ConflictingExtractor())
+    graph = build_claim_graph(agents, MemorySaver())
+    state = _workflow_input()
+    state.update(
+        {
+            "vehicle_make": "Hyundai",
+            "vehicle_model": "i20",
+            "vehicle_year": 2020,
+            "vehicle_registration": "MH15EF9012",
+            "incident_at": "2026-11-20T10:00:00",
+        }
+    )
+
+    result = asyncio.run(graph.ainvoke(state, config=_config()))
+
+    validation = result["estimate_validation"]
+    assert validation["document_vehicle_conflict"]["mismatched_fields"] == ["registration"]
+    assert len(validation["timeline_conflicts"]) == 2
+    assert result["fraud_result"]["score"] >= 80
+    assert "duplicate_evidence_across_claims" in result["fraud_result"]["evidence_risk_signals"]
+    assert "estimate_timeline_conflict" in result["fraud_result"]["evidence_risk_signals"]
+    assert "prior_fraud_confirmed_history" in result["fraud_result"]["evidence_risk_signals"]
+    assert result["route"] == "manual_review"
+    assert any("another claim on file" in r for r in result["route_reasons"])
+    assert any("precedes the reported incident date" in r for r in result["route_reasons"])
+
+
+def test_vehicle_model_matches_ignores_trim_and_fuel_suffixes():
+    from app.workflow.graph import _vehicle_model_matches
+
+    assert _vehicle_model_matches("Nexon XZ+ Petrol", "Nexon") is True
+    assert _vehicle_model_matches("i20 Asta Petrol", "i20") is True
+    assert _vehicle_model_matches("Baleno Alpha AMT", "Baleno") is True
+    assert _vehicle_model_matches("Harrier XZ+", "Nexon") is False
+
+
+def test_vehicle_class_conflict_and_low_image_quality_route_for_manual_review():
+    class MetadataDamageAgent(MockClaimAgents):
+        async def damage_assessment(self, state):
+            return {
+                "status": "succeeded",
+                "damaged_parts": ["BUMPER"],
+                "severity": "moderate",
+                "confidence": 0.9,
+                "impact_zones": ["front"],
+                "observed_vehicle_class": "hatchback",
+                "image_quality": "low_light_or_blurry",
+            }
+
+    graph = build_claim_graph(MetadataDamageAgent(), MemorySaver())
+    state = _workflow_input()
+    state.update(
+        {
+            "vehicle_make": "Tata",
+            "vehicle_model": "Nexon",
+            "vehicle_year": 2022,
+        }
+    )
+
+    result = asyncio.run(graph.ainvoke(state, config=_config()))
+
+    assert result["route"] == "manual_review"
+    assert result["estimate_validation"]["vehicle_class_conflict"] == {
+        "observed_vehicle_class": "hatchback",
+        "expected_vehicle_class": "compact_suv",
+    }
+    assert any("Uploaded vehicle photo quality is low" in r for r in result["route_reasons"])
+    assert any("classified as a compact suv" in r for r in result["route_reasons"])
+
+
+def test_settlement_applies_parts_depreciation_and_respects_override():
+    class ItemizedExtractor:
+        async def estimate_extraction(self, state):
+            return {
+                "status": "succeeded",
+                "extraction_method": "pdf_vision_llm",
+                "currency": "INR",
+                "reported_amount": 30_000.0,
+                "confidence": 0.95,
+                "line_items": [
+                    {
+                        "description": "Front bumper replacement",
+                        "category": "part",
+                        "normalized_part_key": "BUMPER",
+                        "quantity": 1.0,
+                        "unit_amount": 20_000.0,
+                        "line_total": 20_000.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                    {
+                        "description": "Painting charge",
+                        "category": "paint",
+                        "normalized_part_key": None,
+                        "quantity": 1.0,
+                        "unit_amount": 10_000.0,
+                        "line_total": 10_000.0,
+                        "confidence": 0.95,
+                        "source_page": 1,
+                    },
+                ],
+            }
+
+        async def aclose(self):
+            return None
+
+    agents = MockClaimAgents(estimate_extraction_adapter=ItemizedExtractor())
+    graph = build_claim_graph(agents, MemorySaver())
+    state = _workflow_input()
+    state.update(
+        {
+            "vehicle_year": 2024,
+            "incident_at": "2026-11-20T10:00:00",
+        }
+    )
+    config = _config()
+    paused = asyncio.run(graph.ainvoke(state, config=config))
+    assert paused["workflow_status"] == "review_required"
+
+    # Standard approval: 2-year vehicle -> 20% depreciation on 20,000 parts = 4,000 deduction
+    approved = asyncio.run(
+        graph.ainvoke(
+            Command(
+                resume={
+                    "decision": "approve",
+                    "reason": "Verified itemized scope.",
+                    "reviewer_id": "2",
+                    "reviewer_role": "claims_officer",
+                }
+            ),
+            config=config,
+        )
+    )
+    settlement = approved["settlement_result"]
+    assert settlement["parts_depreciation"] == 4_000.0
+    assert settlement["zero_depreciation_applied"] is False
+    assert settlement["approved_amount"] == 26_000.0
+    assert settlement["recommended_payout"] == 25_000.0
+
+    # Officer override beats depreciation calculation
+    config_override = {"configurable": {"thread_id": "thread-override-check"}}
+    asyncio.run(graph.ainvoke(state, config=config_override))
+    overridden = asyncio.run(
+        graph.ainvoke(
+            Command(
+                resume={
+                    "decision": "approve",
+                    "reason": "Agreed partial settlement.",
+                    "reviewer_id": "2",
+                    "reviewer_role": "claims_officer",
+                    "approved_amount_override": 18_500.0,
+                }
+            ),
+            config=config_override,
+        )
+    )
+    override_settlement = overridden["settlement_result"]
+    assert override_settlement["approved_amount"] == 18_500.0
+    assert override_settlement["recommended_payout"] == 17_500.0
+
+

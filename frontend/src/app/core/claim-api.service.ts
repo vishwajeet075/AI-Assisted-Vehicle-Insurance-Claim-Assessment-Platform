@@ -47,11 +47,20 @@ export class ClaimApiService {
   reviewClaimAssessment(
     claimId: number,
     decision: AssessmentReviewDecision,
-    reason: string
+    reason: string,
+    approvedAmountOverride?: number | null
   ): Observable<ClaimAssessment> {
+    const body: {
+      decision: AssessmentReviewDecision;
+      reason: string;
+      approved_amount_override?: number;
+    } = { decision, reason };
+    if (approvedAmountOverride !== null && approvedAmountOverride !== undefined) {
+      body.approved_amount_override = approvedAmountOverride;
+    }
     return this.http.post<ClaimAssessment>(
       `${this.apiUrl}/claims/${claimId}/assessment/review`,
-      { decision, reason }
+      body
     );
   }
 

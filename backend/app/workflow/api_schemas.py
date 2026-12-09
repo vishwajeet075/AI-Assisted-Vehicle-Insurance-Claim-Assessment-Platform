@@ -19,6 +19,7 @@ class AssessmentReviewRequest(BaseModel):
         "not_fraud",
     ]
     reason: str = Field(min_length=3, max_length=500)
+    approved_amount_override: float | None = Field(default=None, gt=0)
 
     @field_validator("reason")
     @classmethod
@@ -103,6 +104,9 @@ class SettlementSummaryResponse(BaseModel):
     deductible: float | None
     recommended_payout: float | None
     rule_version: str | None
+    parts_depreciation: float | None = None
+    zero_depreciation_applied: bool | None = None
+    settlement_notes: str | None = None
 
 
 class AssessmentResponse(BaseModel):
@@ -150,5 +154,6 @@ class ReviewQueueResponse(BaseModel):
     actionable_total: int
     handled_total: int
     all_total: int
+    auto_approved_total: int = 0
     limit: int
     offset: int

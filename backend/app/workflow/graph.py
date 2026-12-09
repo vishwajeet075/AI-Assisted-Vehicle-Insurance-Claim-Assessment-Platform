@@ -1,5 +1,5 @@
 from collections.abc import Awaitable, Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from time import perf_counter
 
@@ -9,9 +9,12 @@ from langgraph.types import interrupt
 from pydantic import ValidationError
 
 from app.workflow.agents import AgentExecutionError, ClaimAgentAdapter
-from app.workflow.parts import canonical_part_key
+from app.workflow.parts import canonical_part_key, mentioned_part_keys
 from app.workflow.repair_costs import RepairCostCatalog
-from app.workflow.repair_knowledge_base import estimate_from_repair_knowledge_base
+from app.workflow.repair_knowledge_base import (
+    estimate_from_repair_knowledge_base,
+    expected_vehicle_class,
+)
 from app.workflow.schemas import ReviewDecision
 from app.workflow.state import (
     AgentResult,
@@ -101,7 +104,7 @@ def build_claim_graph(
 
     async def policy_verification(state: ClaimState) -> dict[str, object]:
         adapter = getattr(agents, "policy_interpretation_adapter", None)
-        return await _run_agent(
+        update = await _run_agent(
             "policy_verification",
             "policy_result",
             agents.policy_verification,
@@ -111,6 +114,24 @@ def build_claim_graph(
             prompt_version=getattr(adapter, "prompt_version", None),
             execution_recorder=execution_recorder,
         )
+        policy_result = update["policy_result"]
+        if (
+            isinstance(policy_result, dict)
+            and policy_result.get("summary_status") == "fallback"
+        ):
+            update["warnings"] = [
+                _workflow_error(
+                    "policy_verification",
+                    "policy_summary_fallback",
+                    message=str(
+                        policy_result.get(
+                            "summary_warning",
+                            "AI policy explanation unavailable; stored policy facts were used.",
+                        )
+                    ),
+                )
+            ]
+        return update
 
     async def damage_assessment(state: ClaimState) -> dict[str, object]:
         adapter = getattr(agents, "damage_assessment_adapter", None)
@@ -278,19 +299,33 @@ def build_claim_graph(
             damage_parts = {
                 canonical_part_key(part) for part in (damage or {}).get("damaged_parts", [])
             }
+            non_adjustment_lines = [
+                item
+                for item in (extraction or {}).get("line_items", [])
+                if item.get("category") not in {"tax", "discount"}
+            ]
             estimate_parts = {
                 canonical_part_key(item["normalized_part_key"])
-                for item in (extraction or {}).get("line_items", [])
-                if item.get("category") == "part" and item.get("normalized_part_key")
+                for item in non_adjustment_lines
+                if item.get("normalized_part_key")
+            }
+            mentioned_estimate_parts = {
+                part
+                for item in non_adjustment_lines
+                for part in mentioned_part_keys(item.get("description", ""))
             }
             image_comparison_available = (
-                damage is not None and damage.get("status") == "succeeded"
+                damage is not None
+                and damage.get("status") == "succeeded"
+                and bool(non_adjustment_lines)
             )
             estimate_parts_not_image_confirmed = (
                 sorted(estimate_parts - damage_parts) if image_comparison_available else []
             )
             image_parts_not_on_estimate = (
-                sorted(damage_parts - estimate_parts) if image_comparison_available else []
+                sorted(damage_parts - (estimate_parts | mentioned_estimate_parts))
+                if image_comparison_available
+                else []
             )
             uncovered_market_scopes = market.get("uncovered_scopes", [])
             unbenchmarked_categories: set[str] = set()
@@ -442,6 +477,8 @@ def build_claim_graph(
                 "line_comparisons": line_comparisons,
                 "unpriced_parts": [],
                 "document_vehicle_conflict": document_vehicle_conflict,
+                "vehicle_class_conflict": _vehicle_class_conflict(state),
+                "timeline_conflicts": _timeline_conflicts(state, extraction),
                 "partial_reference_overrun": None,
             }
             validation_result["partial_reference_overrun"] = _partial_reference_overrun(
@@ -619,6 +656,8 @@ def build_claim_graph(
             "repair_cost_version": cost_version,
             "unpriced_parts": [],
             "document_vehicle_conflict": _document_vehicle_conflict(state, extraction),
+            "vehicle_class_conflict": _vehicle_class_conflict(state),
+            "timeline_conflicts": _timeline_conflicts(state, extraction),
             "partial_reference_overrun": None,
         }
         return await summarize_estimate(state, validation_result, validation_errors)
@@ -671,6 +710,9 @@ def build_claim_graph(
         estimate = state.get("estimate_validation") or {}
         partial_overrun = estimate.get("partial_reference_overrun")
         document_conflict = estimate.get("document_vehicle_conflict")
+        timeline_conflicts = estimate.get("timeline_conflicts") or []
+        reused_evidence = history.get("reused_evidence_matches") or []
+        prior_fraud_count = int(history.get("prior_fraud_confirmed_count") or 0)
         reconciliation_mismatch = any(
             error["code"] == "estimate_line_items_do_not_reconcile"
             for error in state.get("errors", [])
@@ -679,25 +721,40 @@ def build_claim_graph(
         signals: list[str] = []
         if document_conflict:
             signals.append("estimate_vehicle_mismatch")
+        if timeline_conflicts:
+            signals.append("estimate_timeline_conflict")
         if reconciliation_mismatch:
             signals.append("estimate_line_items_do_not_reconcile")
         if isinstance(partial_overrun, (int, float)) and partial_overrun >= 50:
             signals.append("estimate_far_above_partial_reference_range")
         if len(unconfirmed_parts) >= 2:
             signals.append("multiple_estimate_parts_not_image_confirmed")
+        if reused_evidence:
+            signals.append("duplicate_evidence_across_claims")
+        if prior_fraud_count > 0:
+            signals.append("prior_fraud_confirmed_history")
 
         components["estimate_vehicle_mismatch"] = 100.0 if document_conflict else 0.0
+        components["estimate_timeline_conflict"] = 100.0 if timeline_conflicts else 0.0
         components["estimate_line_reconciliation_mismatch"] = (
             100.0 if reconciliation_mismatch else 0.0
         )
         components["partial_reference_overrun"] = float(partial_overrun or 0.0)
         components["unconfirmed_estimate_scopes"] = min(100.0, len(unconfirmed_parts) * 25.0)
+        components["duplicate_evidence_across_claims"] = 100.0 if reused_evidence else 0.0
+        components["prior_fraud_confirmed_history"] = min(100.0, prior_fraud_count * 50.0)
 
         weighted_score = round(
             components["claim_frequency"] * 0.40
             + components["anomaly_indicators"] * 0.60
         )
-        risk_floor = 80.0 if len(signals) >= 3 else 71.0 if len(signals) == 2 else 0.0
+        risk_floor = (
+            80.0
+            if len(signals) >= 3
+            else 71.0
+            if (len(signals) == 2 or bool(reused_evidence))
+            else 0.0
+        )
         components["corroborated_evidence_risk_floor"] = risk_floor
         score = max(weighted_score, int(risk_floor))
         category = "low" if score < 30 else "medium" if score <= 70 else "high"
@@ -743,14 +800,20 @@ def build_claim_graph(
             reasons.append("Policy flags require human confirmation before a decision.")
         if damage is None or damage["status"] != "succeeded" or damage.get("confidence", 0) < 0.6:
             reasons.append("Damage analysis is incomplete or low confidence.")
+        elif damage.get("image_quality") in {"low_light_or_blurry", "occluded"}:
+            reasons.append(
+                "Uploaded vehicle photo quality is low or obstructed; "
+                "confirm visible damage manually."
+            )
+        if estimate is not None and estimate.get("vehicle_class_conflict"):
+            vc = estimate["vehicle_class_conflict"]
+            reasons.append(
+                f"Photos appear to show a {vc['observed_vehicle_class'].replace('_', ' ')}, "
+                "while the insured vehicle is classified as a "
+                f"{vc['expected_vehicle_class'].replace('_', ' ')}. Confirm vehicle identity."
+            )
         if fraud is None or fraud["status"] != "succeeded":
-            if estimate is not None and estimate.get("comparison_status") == "incomplete":
-                reasons.append(
-                    "The risk score is unavailable because the estimate lacks a "
-                    "complete like-for-like comparison."
-                )
-            else:
-                reasons.append("Fraud risk signals are incomplete.")
+            reasons.append(_risk_score_unavailable_reason(state))
         if estimate is not None and estimate.get("comparison_status") == "incomplete":
             categories = estimate.get("unbenchmarked_categories", [])
             unmatched = estimate.get("unmatched_parts", [])
@@ -775,6 +838,25 @@ def build_claim_graph(
                 "The estimate identifies "
                 f"{conflict['document_vehicle']}, but the policy covers "
                 f"{conflict['insured_vehicle']}. Confirm that the estimate belongs to this claim."
+            )
+        if estimate is not None and estimate.get("timeline_conflicts"):
+            for timeline_issue in estimate["timeline_conflicts"]:
+                reasons.append(str(timeline_issue["message"]))
+        if estimate is not None and estimate.get("image_parts_not_on_estimate"):
+            missing_estimate_parts = ", ".join(estimate["image_parts_not_on_estimate"])
+            reasons.append(
+                "Visible damage detected in photos is not listed on the garage estimate: "
+                f"{missing_estimate_parts}. Confirm whether supplemental scope is required."
+            )
+        history = state.get("claim_history") or {}
+        if history.get("reused_evidence_matches"):
+            reasons.append(
+                "Uploaded evidence matches another claim on file; "
+                "verify originality before approval."
+            )
+        if (history.get("prior_fraud_confirmed_count") or 0) > 0:
+            reasons.append(
+                "Customer has prior confirmed fraud history; officer review is required."
             )
         if estimate is not None and estimate.get("partial_reference_overrun") is not None:
             if estimate["partial_reference_overrun"] >= 50:
@@ -802,7 +884,7 @@ def build_claim_graph(
         )
         if fraud_referral_recommended:
             reasons.append(
-                "Combined educational risk signals warrant claims-officer triage. The claims "
+                "Combined risk signals warrant claims-officer triage. The claims "
                 "officer must review the supporting evidence and decide whether to refer for "
                 "fraud investigation."
             )
@@ -811,10 +893,10 @@ def build_claim_graph(
             route = "manual_review"
         elif fraud["score"] >= 30:
             route = "manual_review"
-            reasons.append("The educational risk score is in the manual-review range.")
+            reasons.append("The risk score is in the manual-review range.")
         else:
             route = "auto_approve"
-            reasons.append("All required demo checks passed with a low educational risk score.")
+            reasons.append("All required automated checks passed with a low risk score.")
 
         if any(warning["node"] == "claim_intake" for warning in state.get("warnings", [])):
             reasons.append(
@@ -963,24 +1045,63 @@ def build_claim_graph(
             }
         policy = state["policy_result"]
         estimate = state["estimate_validation"]
-        settlement_basis = Decimal(str(estimate["reported_amount"]))
+        extraction = state.get("estimate_extraction") or {}
+        review_decision = state.get("review_decision") or {}
+        reported_basis = Decimal(str(estimate["reported_amount"]))
+        override_raw = review_decision.get("approved_amount_override")
+        zero_dep = bool(policy.get("zero_depreciation"))
+        parts_depreciation = Decimal("0.00")
+        settlement_notes: str | None = None
+        if override_raw is not None:
+            approved_basis = min(reported_basis, Decimal(str(override_raw)))
+            settlement_notes = "Approved repair basis manually adjusted by claims officer."
+        elif not zero_dep:
+            parts_depreciation, depreciation_note = _calculate_parts_depreciation(
+                state=state,
+                extraction=extraction,
+                reported_basis=reported_basis,
+            )
+            approved_basis = max(Decimal("0.00"), reported_basis - parts_depreciation)
+            settlement_notes = depreciation_note
+        else:
+            approved_basis = reported_basis
+            if any(
+                isinstance(item, dict) and item.get("category") == "part"
+                for item in extraction.get("line_items", [])
+            ):
+                settlement_notes = (
+                    "Zero-depreciation cover applied; no parts depreciation deducted."
+                )
+
         approved_amount = min(
-            settlement_basis,
+            approved_basis,
             Decimal(str(policy["coverage_limit"])),
         )
         payout = max(Decimal("0.00"), approved_amount - Decimal(str(policy["deductible"])))
+        rule_version = (
+            "settlement-v2"
+            if (override_raw is not None or parts_depreciation > 0 or zero_dep)
+            else "demo-settlement-v1"
+        )
+        settlement_result: dict[str, object] = {
+            "status": "succeeded",
+            "expected_cost": estimate["expected_amount"],
+            "reported_amount": float(reported_basis),
+            "approved_amount": float(approved_amount),
+            "coverage_limit": policy["coverage_limit"],
+            "deductible": policy["deductible"],
+            "recommended_payout": float(payout),
+            "currency": "INR",
+            "rule_version": rule_version,
+            "parts_depreciation": float(parts_depreciation),
+            "zero_depreciation_applied": zero_dep,
+        }
+        if override_raw is not None:
+            settlement_result["approved_amount_override"] = float(approved_basis)
+        if settlement_notes:
+            settlement_result["settlement_notes"] = settlement_notes
         return {
-            "settlement_result": {
-                "status": "succeeded",
-                "expected_cost": estimate["expected_amount"],
-                "reported_amount": float(settlement_basis),
-                "approved_amount": float(approved_amount),
-                "coverage_limit": policy["coverage_limit"],
-                "deductible": policy["deductible"],
-                "recommended_payout": float(payout),
-                "currency": "INR",
-                "rule_version": "demo-settlement-v1",
-            },
+            "settlement_result": settlement_result,
             "workflow_status": "completed",
         }
 
@@ -1214,6 +1335,27 @@ def _workflow_error(
     }
 
 
+def _risk_score_unavailable_reason(state: ClaimState) -> str:
+    required_results = (
+        (state.get("policy_result"), "policy verification"),
+        (state.get("damage_result"), "damage assessment"),
+        (state.get("claim_history"), "claim-history retrieval"),
+        (state.get("fraud_analysis"), "anomaly analysis"),
+    )
+    missing = [
+        label
+        for result, label in required_results
+        if not isinstance(result, dict) or result.get("status") != "succeeded"
+    ]
+    if missing:
+        return (
+            "Fraud risk score unavailable because required signals are incomplete: "
+            + ", ".join(missing)
+            + "."
+        )
+    return "Fraud risk score could not be calculated; see workflow errors for details."
+
+
 def _document_vehicle_conflict(
     state: ClaimState,
     extraction: dict[str, object] | None,
@@ -1226,9 +1368,10 @@ def _document_vehicle_conflict(
         "make": state.get("vehicle_make"),
         "model": state.get("vehicle_model"),
         "year": state.get("vehicle_year"),
+        "registration": state.get("vehicle_registration"),
     }
     mismatched_fields: list[str] = []
-    for field in ("make", "model", "year"):
+    for field in ("make", "model", "year", "registration"):
         document_value = document_vehicle.get(field)
         insured_value = insured_vehicle.get(field)
         if document_value is None or insured_value is None:
@@ -1236,16 +1379,23 @@ def _document_vehicle_conflict(
         if field == "make":
             document_key = _normalize_vehicle_make(document_value)
             insured_key = _normalize_vehicle_make(insured_value)
+            is_match = document_key == insured_key
+        elif field == "model":
+            is_match = _vehicle_model_matches(document_value, insured_value)
+            document_key = _normalize_vehicle_value(document_value)
+            insured_key = _normalize_vehicle_value(insured_value)
         else:
             document_key = _normalize_vehicle_value(document_value)
             insured_key = _normalize_vehicle_value(insured_value)
-        if document_key and insured_key and document_key != insured_key:
+            is_match = document_key == insured_key
+        if document_key and insured_key and not is_match:
             mismatched_fields.append(field)
 
     if not mismatched_fields:
         return None
-    document_label = _format_vehicle(document_vehicle)
-    insured_label = _format_vehicle(insured_vehicle)
+    include_reg = "registration" in mismatched_fields
+    document_label = _format_vehicle(document_vehicle, include_registration=include_reg)
+    insured_label = _format_vehicle(insured_vehicle, include_registration=include_reg)
     return {
         "document_vehicle": document_label,
         "insured_vehicle": insured_label,
@@ -1253,17 +1403,208 @@ def _document_vehicle_conflict(
     }
 
 
-def _format_vehicle(vehicle: dict[str, object]) -> str:
+def _timeline_conflicts(
+    state: ClaimState,
+    extraction: dict[str, object] | None,
+) -> list[dict[str, str]]:
+    if not isinstance(extraction, dict):
+        return []
+    incident_raw = state.get("incident_at")
+    if not isinstance(incident_raw, str) or len(incident_raw) < 10:
+        return []
+    try:
+        claim_incident_date = date.fromisoformat(incident_raw[:10])
+    except ValueError:
+        return []
+
+    conflicts: list[dict[str, str]] = []
+    estimate_date_raw = extraction.get("estimate_date")
+    if isinstance(estimate_date_raw, str) and len(estimate_date_raw) >= 10:
+        try:
+            estimate_date = date.fromisoformat(estimate_date_raw[:10])
+        except ValueError:
+            estimate_date = None
+        if estimate_date is not None and estimate_date < claim_incident_date:
+            conflicts.append(
+                {
+                    "code": "estimate_predates_incident",
+                    "message": (
+                        f"Garage estimate date ({estimate_date.isoformat()}) precedes the "
+                        f"reported incident date ({claim_incident_date.isoformat()})."
+                    ),
+                }
+            )
+    doc_incident_raw = extraction.get("document_incident_date")
+    if isinstance(doc_incident_raw, str) and len(doc_incident_raw) >= 10:
+        try:
+            doc_incident_date = date.fromisoformat(doc_incident_raw[:10])
+        except ValueError:
+            doc_incident_date = None
+        if doc_incident_date is not None and doc_incident_date != claim_incident_date:
+            conflicts.append(
+                {
+                    "code": "document_incident_date_mismatch",
+                    "message": (
+                        f"Estimate lists incident date {doc_incident_date.isoformat()}, "
+                        f"while the claim reports {claim_incident_date.isoformat()}."
+                    ),
+                }
+            )
+    return conflicts
+
+
+def _vehicle_class_conflict(state: ClaimState) -> dict[str, str] | None:
+    damage = state.get("damage_result")
+    if not isinstance(damage, dict) or damage.get("status") != "succeeded":
+        return None
+    observed = damage.get("observed_vehicle_class")
+    if not isinstance(observed, str) or not observed or observed == "unknown":
+        return None
+    expected = expected_vehicle_class(state.get("vehicle_make"), state.get("vehicle_model"))
+    if expected is None or observed == expected:
+        return None
+    suv_classes = {"compact_suv", "suv"}
+    if observed in suv_classes and expected in suv_classes:
+        return None
+    return {
+        "observed_vehicle_class": observed,
+        "expected_vehicle_class": expected,
+    }
+
+
+def _calculate_parts_depreciation(
+    *,
+    state: ClaimState,
+    extraction: dict[str, object],
+    reported_basis: Decimal,
+) -> tuple[Decimal, str | None]:
+    line_items = extraction.get("line_items") or []
+    part_total = sum(
+        (
+            max(Decimal("0.00"), Decimal(str(item.get("line_total", 0) or 0)))
+            for item in line_items
+            if isinstance(item, dict) and item.get("category") == "part"
+        ),
+        Decimal("0.00"),
+    )
+    if part_total <= 0:
+        return Decimal("0.00"), None
+    part_total = min(part_total, reported_basis)
+    ref_year = datetime.now(UTC).year
+    incident_raw = state.get("incident_at")
+    if isinstance(incident_raw, str) and len(incident_raw) >= 10:
+        try:
+            ref_year = date.fromisoformat(incident_raw[:10]).year
+        except ValueError:
+            pass
+    vehicle_year = state.get("vehicle_year")
+    age_years = max(0, ref_year - int(vehicle_year)) if isinstance(vehicle_year, int) else 1
+    if age_years == 0:
+        return Decimal("0.00"), "Current-year vehicle: no parts depreciation deducted."
+    rate = min(Decimal("0.50"), Decimal("0.10") * Decimal(age_years))
+    deduction = (part_total * rate).quantize(Decimal("0.01"))
+    percent = int(rate * Decimal("100"))
+    return (
+        deduction,
+        f"Applied {percent}% age-based depreciation on parts (labor, paint, and tax exempt).",
+    )
+
+
+def _format_vehicle(
+    vehicle: dict[str, object],
+    *,
+    include_registration: bool = False,
+) -> str:
     values = [
         vehicle.get("year"),
         vehicle.get("make"),
         vehicle.get("model"),
     ]
-    return " ".join(
+    base = " ".join(
         str(value).strip()
         for value in values
         if value is not None and str(value).strip()
     )
+    if include_registration and vehicle.get("registration"):
+        reg = str(vehicle["registration"]).strip()
+        if reg:
+            return f"{base} ({reg})" if base else reg
+    return base
+
+
+_VEHICLE_TRIM_FUEL_TOKENS = frozenset(
+    {
+        "petrol",
+        "diesel",
+        "cng",
+        "ev",
+        "hybrid",
+        "mt",
+        "at",
+        "amt",
+        "cvt",
+        "dct",
+        "dca",
+        "ivt",
+        "xe",
+        "xm",
+        "xms",
+        "xt",
+        "xta",
+        "xz",
+        "xza",
+        "xzo",
+        "xzplus",
+        "fearless",
+        "creative",
+        "pure",
+        "smart",
+        "era",
+        "magna",
+        "sportz",
+        "asta",
+        "sigma",
+        "delta",
+        "zeta",
+        "alpha",
+        "lxi",
+        "vxi",
+        "zxi",
+        "vdi",
+        "zdi",
+        "o",
+        "dt",
+        "plus",
+    }
+)
+
+
+def _vehicle_model_matches(document_value: object, insured_value: object) -> bool:
+    document_key = _normalize_vehicle_value(document_value)
+    insured_key = _normalize_vehicle_value(insured_value)
+    if not document_key or not insured_key:
+        return True
+    if document_key == insured_key:
+        return True
+    doc_tokens = [
+        token for token in str(document_value).casefold().replace("+", " ").split()
+    ]
+    doc_norm_tokens = [_normalize_vehicle_value(token) for token in doc_tokens]
+    doc_norm_tokens = [token for token in doc_norm_tokens if token]
+    ins_norm_tokens = [
+        _normalize_vehicle_value(token)
+        for token in str(insured_value).casefold().replace("+", " ").split()
+    ]
+    ins_norm_tokens = [token for token in ins_norm_tokens if token]
+    if (
+        ins_norm_tokens
+        and len(doc_norm_tokens) > len(ins_norm_tokens)
+        and doc_norm_tokens[: len(ins_norm_tokens)] == ins_norm_tokens
+    ):
+        extra = doc_norm_tokens[len(ins_norm_tokens) :]
+        if all(token in _VEHICLE_TRIM_FUEL_TOKENS or token.isdigit() for token in extra):
+            return True
+    return False
 
 
 def _normalize_vehicle_make(value: object) -> str:

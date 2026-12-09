@@ -2,18 +2,18 @@
 
 An educational Angular and FastAPI application that demonstrates a vehicle-claim lifecycle with LangGraph orchestration, bounded model-backed analysis, deterministic rules, claims-officer review, investigator handoff, and customer-safe progress updates.
 
-> **Important:** This is a demo, not an insurer service. Policy documents are not authenticated with an insurer by the default configuration, and new customer registration is paused until an independent ownership verifier is configured. Risk scores are not fraud probabilities; settlement figures are recommendations, not payments. Do not upload real customer or insurance data.
+> **Important:** This is an educational demo, not an insurer service. Local mode accepts customer-confirmed policy details without independent authentication so you can test registration and claims. Use synthetic data only. Production mode still requires an independent ownership verifier. Risk scores are not fraud probabilities; settlement figures are recommendations, not payments.
 
 ## What it demonstrates
 
-- Policy PDF extraction and confirmation flow, disabled by default until independent policy-ownership verification is configured.
+- Policy PDF extraction and customer confirmation for local educational testing; this does not authenticate policy ownership.
 - Claim creation with vehicle images and garage-estimate evidence.
 - Parallel policy, damage, estimate-extraction, and claim-history analysis coordinated by LangGraph.
 - Vehicle-specific repair-reference ranges, with illustrative assumptions clearly distinguished from public references.
 - Deterministic routing and payout arithmetic, role-validated human review, fraud-investigation referral, and a persisted claim journey.
 - Separate customer and staff workspaces with role-based access.
 
-`create_app(policy_ownership_verifier=...)` is the injection point for an independently trusted policy-ownership verifier; no production verifier is included or wired by default. Both policy upload and account registration fail closed while it is absent, and unverified legacy policies cannot qualify for settlement. The repair catalog currently supports only the three vehicle profiles exposed by the API. Graph execution runs synchronously in the API process; there is no worker queue or external email/SMS delivery.
+Local mode records submitted policies as `customer_confirmed` and permits demo eligibility based on those customer-confirmed facts. Production and test modes remain fail-closed unless an independently trusted verifier is injected through `create_app(policy_ownership_verifier=...)`; no production verifier is included. The repair catalog currently supports only the three vehicle profiles exposed by the API. Graph execution runs synchronously in the API process; there is no worker queue or external email/SMS delivery.
 
 ## Technology
 

@@ -44,15 +44,38 @@ def test_claim_history_counts_customer_scoped_rows(monkeypatch) -> None:
         assert current_claim_id == 41
         return 2
 
+    async def count_fraud_confirmed_for_customer(customer_id, *, current_claim_id):
+        assert customer_id == 7
+        assert current_claim_id == 41
+        return 1
+
+    async def find_reused_evidence_matches(claim_id):
+        assert claim_id == 41
+        return [{"claim_id": 12, "claim_number": "CLM-12", "kind": "image"}]
+
     monkeypatch.setattr(
         "app.workflow.claim_history.ClaimHistoryRepository",
-        lambda session: SimpleNamespace(count_for_customer=count_for_customer),
+        lambda session: SimpleNamespace(
+            count_for_customer=count_for_customer,
+            count_fraud_confirmed_for_customer=count_fraud_confirmed_for_customer,
+        ),
+    )
+    monkeypatch.setattr(
+        "app.workflow.claim_history.EvidenceRepository",
+        lambda session: SimpleNamespace(
+            find_reused_evidence_matches=find_reused_evidence_matches,
+        ),
     )
     agent = DatabaseClaimHistoryAgent(_SessionFactory())
 
     result = asyncio.run(agent.claim_history(_state()))
 
-    assert result == {"status": "succeeded", "prior_claim_count": 2}
+    assert result == {
+        "status": "succeeded",
+        "prior_claim_count": 2,
+        "prior_fraud_confirmed_count": 1,
+        "reused_evidence_matches": [{"claim_id": 12, "claim_number": "CLM-12", "kind": "image"}],
+    }
 
 
 def test_repair_cost_loader_returns_provenance_backed_ranges(monkeypatch) -> None:

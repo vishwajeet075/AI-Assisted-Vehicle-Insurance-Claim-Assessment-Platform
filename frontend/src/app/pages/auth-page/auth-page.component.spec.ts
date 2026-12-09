@@ -37,20 +37,20 @@ describe('AuthPageComponent registration', () => {
     fixture.detectChanges();
   });
 
-  it('pauses policy upload and account creation until ownership verification is configured', () => {
+  it('allows customer-confirmed policy registration when enabled', () => {
     const component = fixture.componentInstance;
     component.submit();
 
-    expect(component.registrationEnabled).toBeFalse();
+    expect(component.registrationEnabled).toBeTrue();
     expect(component.policyReady).toBeFalse();
     expect(auth.extractPolicy).not.toHaveBeenCalled();
     expect(auth.register).not.toHaveBeenCalled();
     expect(fixture.nativeElement.textContent).toContain(
-      'New customer registration and policy upload are paused'
+      'Upload your policy PDF and confirm the extracted details'
     );
     const policyFileInput = fixture.nativeElement.querySelector(
       '#policyPdf'
     ) as HTMLInputElement;
-    expect(policyFileInput.disabled).toBeTrue();
+    expect(policyFileInput.disabled).toBeFalse();
   });
 });

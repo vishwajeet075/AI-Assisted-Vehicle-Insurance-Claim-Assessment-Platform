@@ -26,11 +26,62 @@ export class ReviewQueueComponent implements OnInit {
   errorMessage = '';
   actionableTotal = 0;
   handledTotal = 0;
+  autoApprovedTotal = 0;
   selectedBucket: ReviewQueueBucket = 'actionable';
   allTotal = 0;
+  searchQuery = '';
+  riskFilter: 'all' | 'high' | 'medium_plus' = 'all';
 
   ngOnInit(): void {
     this.refresh();
+  }
+
+  get canSeeAutoApproved(): boolean {
+    const role = this.auth.currentUser()?.role;
+    return role === 'claims_officer' || role === 'admin';
+  }
+
+  shortClaimNumber(claimNumber: string): string {
+    if (claimNumber.length <= 14) {
+      return claimNumber;
+    }
+    return claimNumber.slice(0, 12) + '…';
+  }
+
+  get filteredItems(): ReviewQueueItem[] {
+    const query = this.searchQuery.trim().toLowerCase();
+    return this.items.filter((item) => {
+      if (this.riskFilter === 'high' && (item.fraud_score ?? 0) <= 70) {
+        return false;
+      }
+      if (this.riskFilter === 'medium_plus' && (item.fraud_score ?? 0) < 30) {
+        return false;
+      }
+      if (!query) {
+        return true;
+      }
+      const haystack = [
+        item.claim_number,
+        item.policy_number,
+        item.route ?? '',
+        ...(item.route_reasons ?? [])
+      ]
+        .join(' ')
+        .toLowerCase();
+      return haystack.includes(query);
+    });
+  }
+
+  setSearchQuery(event: Event): void {
+    this.searchQuery = (event.target as HTMLInputElement).value;
+  }
+
+  setRiskFilter(filter: 'all' | 'high' | 'medium_plus'): void {
+    this.riskFilter = filter;
+  }
+
+  primaryReason(item: ReviewQueueItem): string {
+    return item.route_reasons?.[0] ?? '';
   }
 
   get isAdmin(): boolean {
@@ -59,6 +110,7 @@ export class ReviewQueueComponent implements OnInit {
         this.total = page.total;
         this.actionableTotal = page.actionable_total;
         this.handledTotal = page.handled_total;
+        this.autoApprovedTotal = page.auto_approved_total ?? 0;
         this.allTotal = page.all_total;
         this.loading = false;
       },

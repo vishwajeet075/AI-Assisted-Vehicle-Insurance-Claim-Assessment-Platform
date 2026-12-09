@@ -317,3 +317,95 @@ def test_rejects_confidence_values_that_cannot_be_normalized(confidence) -> None
                 ],
             }
         )
+
+
+def test_infers_part_key_for_part_specific_repair_line_without_wheel_alignment_false_match(
+    monkeypatch,
+) -> None:
+    captured: dict[str, object] = {}
+    response = json.dumps(
+        {
+            "garage": "Demo Motor Repair Centre",
+            "currency": "INR",
+            "grand_total": 18_000,
+            "confidence": 0.95,
+            "line_items": [
+                {
+                    "description": "Front fender repair and repaint - side to confirm",
+                    "category": "other",
+                    "normalized_part_key": None,
+                    "quantity": 1,
+                    "unit_amount": 9_500,
+                    "line_total": 9_500,
+                    "source_page": 1,
+                },
+                {
+                    "description": "Wheel alignment check",
+                    "category": "fee",
+                    "normalized_part_key": None,
+                    "quantity": 1,
+                    "unit_amount": 8_500,
+                    "line_total": 8_500,
+                    "source_page": 1,
+                },
+            ],
+        }
+    )
+    document = EstimateDocument(102, "application/pdf", _pdf_bytes())
+    agent = _agent(document, response, monkeypatch, captured)
+
+    async def exercise():
+        try:
+            return await agent.estimate_extraction(_claim_state())
+        finally:
+            await agent.aclose()
+
+    result = asyncio.run(exercise())
+
+    assert result["line_items"][0]["normalized_part_key"] == "FENDER"
+    assert result["line_items"][1]["normalized_part_key"] is None
+
+
+def test_extracts_estimate_dates_and_document_registration(monkeypatch) -> None:
+    captured: dict[str, object] = {}
+    response = json.dumps(
+        {
+            "garage": "Demo Motor Repair Centre",
+            "document_vehicle": {
+                "make": "Hyundai",
+                "model": "i20",
+                "year": 2020,
+                "registration": "MH15EF9012",
+            },
+            "estimate_date": "09 Dec 2026",
+            "document_incident_date": "08 Dec 2026",
+            "currency": "INR",
+            "grand_total": 18_400,
+            "confidence": 0.95,
+            "line_items": [
+                {
+                    "description": "Front bumper replacement",
+                    "category": "part",
+                    "normalized_part_key": "BUMPER",
+                    "quantity": 1,
+                    "unit_amount": 18_400,
+                    "line_total": 18_400,
+                    "source_page": 1,
+                }
+            ],
+        }
+    )
+    document = EstimateDocument(102, "application/pdf", _pdf_bytes())
+    agent = _agent(document, response, monkeypatch, captured)
+
+    async def exercise():
+        try:
+            return await agent.estimate_extraction(_claim_state())
+        finally:
+            await agent.aclose()
+
+    result = asyncio.run(exercise())
+
+    assert result["document_vehicle"]["registration"] == "MH15EF9012"
+    assert result["estimate_date"] == "2026-12-09"
+    assert result["document_incident_date"] == "2026-12-08"

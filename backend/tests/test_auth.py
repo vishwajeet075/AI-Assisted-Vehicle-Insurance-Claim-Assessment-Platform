@@ -66,8 +66,10 @@ def _app_with_database(
     return application
 
 
-def test_registration_login_and_me_endpoint(monkeypatch) -> None:
+@pytest.mark.parametrize("use_independent_verifier", [True, False])
+def test_registration_login_and_me_endpoint(monkeypatch, use_independent_verifier) -> None:
     monkeypatch.setenv("APP_JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("APP_ENVIRONMENT", "local")
     get_settings.cache_clear()
 
     async def exercise() -> None:
@@ -76,7 +78,7 @@ def test_registration_login_and_me_endpoint(monkeypatch) -> None:
             async with engine.begin() as connection:
                 await connection.run_sync(Base.metadata.create_all)
             session_factory = async_sessionmaker(engine, expire_on_commit=False)
-            verifier = AcceptingPolicyOwnershipVerifier()
+            verifier = AcceptingPolicyOwnershipVerifier() if use_independent_verifier else None
             application = _app_with_database(session_factory, verifier)
 
             async with session_factory() as session:
@@ -177,9 +179,12 @@ def test_registration_login_and_me_endpoint(monkeypatch) -> None:
                         select(Policy).where(Policy.policy_number == "TEST-POL-001")
                     )
                     assert registered_policy is not None
-                    assert registered_policy.verification_status == (
+                    expected_verification_status = (
                         INDEPENDENTLY_VERIFIED_POLICY_STATUS
+                        if use_independent_verifier
+                        else "customer_confirmed"
                     )
+                    assert registered_policy.verification_status == expected_verification_status
 
                 demo_vehicles = await client.get("/policies/demo-vehicles")
                 assert demo_vehicles.status_code == 200
@@ -221,33 +226,34 @@ def test_registration_login_and_me_endpoint(monkeypatch) -> None:
                 )
                 assert invalid_vehicle.status_code == 422
 
-                verifier.approved = False
-                rejected_credentials = {
-                    **credentials,
-                    "email": "unverified.customer@example.com",
-                    "policy_document_id": second_document_id,
-                    "confirmed_policy": {
-                        **credentials["confirmed_policy"],
-                        "policy_number": "TEST-POL-002",
-                    },
-                }
-                rejected = await client.post(
-                    "/auth/register",
-                    json=rejected_credentials,
-                )
-                assert rejected.status_code == 403
-                async with session_factory() as session:
-                    assert await session.scalar(
-                        select(User).where(
-                            User.email == "unverified.customer@example.com"
-                        )
-                    ) is None
-                    unverified_document = await session.get(
-                        PolicyDocument,
-                        second_document_id,
+                if verifier is not None:
+                    verifier.approved = False
+                    rejected_credentials = {
+                        **credentials,
+                        "email": "unverified.customer@example.com",
+                        "policy_document_id": second_document_id,
+                        "confirmed_policy": {
+                            **credentials["confirmed_policy"],
+                            "policy_number": "TEST-POL-002",
+                        },
+                    }
+                    rejected = await client.post(
+                        "/auth/register",
+                        json=rejected_credentials,
                     )
-                    assert unverified_document is not None
-                    assert unverified_document.customer_id is None
+                    assert rejected.status_code == 403
+                    async with session_factory() as session:
+                        assert await session.scalar(
+                            select(User).where(
+                                User.email == "unverified.customer@example.com"
+                            )
+                        ) is None
+                        unverified_document = await session.get(
+                            PolicyDocument,
+                            second_document_id,
+                        )
+                        assert unverified_document is not None
+                        assert unverified_document.customer_id is None
 
                 missing_token = await client.get("/auth/me")
                 assert missing_token.status_code == 401
@@ -353,6 +359,7 @@ def test_role_guard_uses_database_role_and_rejects_inactive_users(monkeypatch) -
 
 def test_registration_fails_closed_without_independent_policy_verifier(monkeypatch) -> None:
     monkeypatch.setenv("APP_JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("APP_ENVIRONMENT", "test")
     get_settings.cache_clear()
 
     async def exercise() -> None:
@@ -396,6 +403,12 @@ def test_registration_fails_closed_without_independent_policy_verifier(monkeypat
                 transport=httpx.ASGITransport(app=application),
                 base_url="http://test",
             ) as client:
+                upload = await client.post(
+                    "/auth/policy-extract",
+                    files={"file": ("policy.pdf", b"not inspected", "application/pdf")},
+                )
+                assert upload.status_code == 503
+
                 response = await client.post(
                     "/auth/register",
                     json={

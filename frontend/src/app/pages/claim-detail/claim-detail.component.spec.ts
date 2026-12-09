@@ -1,6 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { signal } from '@angular/core';
 import { ActivatedRoute, provideRouter } from '@angular/router';
+import { of } from 'rxjs';
 import { AuthService } from '../../core/auth.service';
 import { ClaimAssessment, Claim, UserProfile } from '../../core/models';
 import { ClaimApiService } from '../../core/claim-api.service';
@@ -212,5 +213,202 @@ describe('ClaimDetailComponent evidence requests', () => {
     }
     summary.policy.eligible = true;
     expect(fixture.componentInstance.canApproveClaim).toBeTrue();
+  });
+
+  it('shows when the policy explanation uses deterministic fallback facts', () => {
+    currentUser.set({
+      id: 2,
+      email: 'officer@example.com',
+      role: 'claims_officer',
+      created_at: '2026-01-01T00:00:00'
+    });
+    fixture.componentInstance.assessment = {
+      ...assessment,
+      assessment_summary: {
+        ai_recommendation: 'claims_officer_review',
+        current_route: 'manual_review',
+        claim_intake: { status: 'succeeded' },
+        policy: {
+          status: 'succeeded',
+          eligible: true,
+          summary_status: 'fallback',
+          summary_warning: 'AI policy explanation unavailable; this summary uses stored policy facts.'
+        },
+        damage: { status: 'succeeded' },
+        claim_history: { status: 'succeeded' },
+        estimate: { status: 'succeeded' },
+        fraud: {
+          status: 'succeeded',
+          anomaly_indicators: [],
+          score_note: 'Educational risk indicator.'
+        },
+        warnings: [],
+        errors: []
+      }
+    };
+    fixture.detectChanges();
+
+    expect(fixture.nativeElement.textContent).toContain(
+      'AI policy explanation unavailable; this summary uses stored policy facts.'
+    );
+  });
+
+  it('renders officer decision brief metrics, alerts, and quick reason templates', () => {
+    currentUser.set({
+      id: 2,
+      email: 'officer@example.com',
+      role: 'claims_officer',
+      created_at: '2026-01-01T00:00:00'
+    });
+    fixture.componentInstance.claim = { ...claim, status: 'under_review' };
+    fixture.componentInstance.assessment = {
+      ...assessment,
+      status: 'review_required',
+      route: 'manual_review',
+      assessment_summary: {
+        ai_recommendation: 'claims_officer_review',
+        current_route: 'manual_review',
+        claim_intake: { status: 'succeeded' },
+        policy: {
+          status: 'succeeded',
+          eligible: true,
+          coverage_type: 'comprehensive',
+          coverage_limit: 500000,
+          deductible: 1000
+        },
+        damage: { status: 'succeeded', damaged_parts: ['BUMPER'], severity: 'moderate', confidence: 0.9 },
+        claim_history: {
+          status: 'succeeded',
+          prior_claim_count: 1,
+          prior_fraud_confirmed_count: 1,
+          reused_evidence_matches: [{ claim_id: 9, claim_number: 'CLM-000009', kind: 'image' }]
+        },
+        estimate: {
+          status: 'succeeded',
+          reported_amount: 25000,
+          evidence_coverage: 0.8,
+          timeline_conflicts: [
+            {
+              code: 'estimate_predates_incident',
+              message: 'Garage estimate date precedes the reported incident date.'
+            }
+          ]
+        },
+        fraud: {
+          status: 'succeeded',
+          score: 75,
+          category: 'high',
+          components: {
+            claim_frequency: 25,
+            anomaly_indicators: 68,
+            policy_eligibility_issue: 0,
+            estimate_vehicle_mismatch: 0
+          },
+          evidence_risk_signals: ['duplicate_evidence_across_claims'],
+          score_note: 'Risk indicator.'
+        },
+        warnings: [],
+        errors: []
+      }
+    };
+    fixture.detectChanges();
+
+    const text = fixture.nativeElement.textContent;
+    expect(text).toContain('Officer decision brief');
+    expect(text).toContain('Review checklist');
+    expect(text).toContain('#9 · CLM-000009');
+    expect(text).toContain('(image)');
+    expect(text).toContain('Garage estimate date precedes the reported incident date.');
+    expect(text).toContain('80% catalog coverage');
+    expect(text).toContain('Show 2 inactive checks (0/100)');
+
+    fixture.componentInstance.applyReasonTemplate('Verified and approved.');
+    expect(fixture.componentInstance.reviewReason).toBe('Verified and approved.');
+  });
+
+  it('sends adjusted approved amount override and displays parts depreciation breakdown', async () => {
+    currentUser.set({
+      id: 2,
+      email: 'officer@example.com',
+      role: 'claims_officer',
+      created_at: '2026-01-01T00:00:00'
+    });
+    const claimApi = TestBed.inject(ClaimApiService) as unknown as {
+      reviewClaimAssessment: jasmine.Spy;
+    };
+    const reviewSpy = jasmine.createSpy('reviewClaimAssessment').and.returnValue(
+      of({
+        ...assessment,
+        status: 'completed',
+        route: 'reviewer_approved',
+        recommended_payout: 21000,
+        settlement: {
+          status: 'succeeded',
+          currency: 'INR',
+          reported_amount: 30000,
+          approved_amount: 22000,
+          coverage_limit: 500000,
+          deductible: 1000,
+          recommended_payout: 21000,
+          rule_version: 'settlement-v2',
+          parts_depreciation: 4000,
+          zero_depreciation_applied: false,
+          settlement_notes: 'Approved repair basis manually adjusted by claims officer.'
+        }
+      })
+    );
+    claimApi.reviewClaimAssessment = reviewSpy;
+
+    fixture.componentInstance.claimId = claim.id;
+    fixture.componentInstance.claim = { ...claim, status: 'under_review' };
+    fixture.componentInstance.assessment = {
+      ...assessment,
+      status: 'review_required',
+      route: 'manual_review',
+      assessment_summary: {
+        ai_recommendation: 'claims_officer_review',
+        current_route: 'manual_review',
+        claim_intake: { status: 'succeeded' },
+        policy: { status: 'succeeded', eligible: true, coverage_limit: 500000, deductible: 1000 },
+        damage: {
+          status: 'succeeded',
+          damaged_parts: ['BUMPER'],
+          severity: 'moderate',
+          confidence: 0.9,
+          impact_zones: ['front'],
+          observed_vehicle_class: 'hatchback',
+          image_quality: 'low_light_or_blurry'
+        },
+        claim_history: { status: 'succeeded', prior_claim_count: 0 },
+        estimate: {
+          status: 'succeeded',
+          reported_amount: 30000,
+          vehicle_class_conflict: {
+            observed_vehicle_class: 'hatchback',
+            expected_vehicle_class: 'compact_suv'
+          }
+        },
+        fraud: { status: 'succeeded', score: 10, category: 'low', score_note: 'Risk note.' },
+        warnings: [],
+        errors: []
+      }
+    };
+    fixture.componentInstance.reviewReason = 'Approved partial settlement.';
+    fixture.componentInstance.approvedAmountOverrideInput = '22000';
+    fixture.detectChanges();
+
+    const preText = fixture.nativeElement.textContent;
+    expect(preText).toContain('Vehicle class mismatch');
+    expect(preText).toContain('Impact zones: front');
+    expect(preText).toContain('Photo quality: low light or blurry');
+
+    await fixture.componentInstance.submitClaimsOfficerDecision('approve');
+    fixture.detectChanges();
+
+    expect(reviewSpy).toHaveBeenCalledWith(17, 'approve', 'Approved partial settlement.', 22000);
+    const postText = fixture.nativeElement.textContent;
+    expect(postText).toContain('Parts depreciation');
+    expect(postText).toContain('−₹4,000');
+    expect(postText).toContain('Approved repair basis manually adjusted by claims officer.');
   });
 });

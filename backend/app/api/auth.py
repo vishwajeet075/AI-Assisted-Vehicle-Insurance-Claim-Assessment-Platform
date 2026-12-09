@@ -8,6 +8,7 @@ from app.auth.ownership import (
     PolicyOwnershipVerificationRejectedError,
     PolicyOwnershipVerificationUnavailableError,
     PolicyOwnershipVerifier,
+    allow_customer_confirmed_policy_demo,
     get_policy_ownership_verifier,
 )
 from app.auth.policy_extraction import (
@@ -49,8 +50,9 @@ async def extract_policy_document(
     policy_ownership_verifier: PolicyOwnershipVerifier | None = Depends(
         get_policy_ownership_verifier
     ),
+    allow_demo_confirmation: bool = Depends(allow_customer_confirmed_policy_demo),
 ) -> PolicyExtractionResponse:
-    if policy_ownership_verifier is None:
+    if policy_ownership_verifier is None and not allow_demo_confirmation:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
@@ -172,8 +174,9 @@ async def register_customer(
     policy_ownership_verifier: PolicyOwnershipVerifier | None = Depends(
         get_policy_ownership_verifier
     ),
+    allow_demo_confirmation: bool = Depends(allow_customer_confirmed_policy_demo),
 ) -> AccessTokenResponse:
-    if policy_ownership_verifier is None:
+    if policy_ownership_verifier is None and not allow_demo_confirmation:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail=(
@@ -183,7 +186,11 @@ async def register_customer(
         )
     ensure_jwt_configured()
     try:
-        user = await AuthService(session, policy_ownership_verifier).register_customer(
+        user = await AuthService(
+            session,
+            policy_ownership_verifier,
+            allow_customer_confirmed_policy_demo=allow_demo_confirmation,
+        ).register_customer(
             str(credentials.email),
             credentials.password,
             credentials.policy_document_id,

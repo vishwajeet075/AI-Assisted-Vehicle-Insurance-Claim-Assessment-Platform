@@ -126,10 +126,14 @@ class WorkflowExecutionService:
         if run.route == "fraud_investigation":
             if request.decision not in fraud_decisions:
                 raise AssessmentDecisionNotAllowedError
+            if request.approved_amount_override is not None:
+                raise AssessmentDecisionNotAllowedError
             if reviewer_role not in {Role.FRAUD_INVESTIGATOR.value, Role.ADMIN.value}:
                 raise AssessmentReviewerNotAllowedError
         else:
             if request.decision in fraud_decisions:
+                raise AssessmentDecisionNotAllowedError
+            if request.approved_amount_override is not None and request.decision != "approve":
                 raise AssessmentDecisionNotAllowedError
             if reviewer_role == Role.FRAUD_INVESTIGATOR.value:
                 raise AssessmentReviewerNotAllowedError
@@ -156,6 +160,11 @@ class WorkflowExecutionService:
                     or estimate.get("reported_amount") is None
                 ):
                     raise AssessmentApprovalBlockedError
+                if (
+                    request.approved_amount_override is not None
+                    and request.approved_amount_override > float(estimate["reported_amount"])
+                ):
+                    raise AssessmentDecisionNotAllowedError
 
         config = {"configurable": {"thread_id": run.thread_id}}
         images = await self._evidence.list_images(claim_id)
@@ -174,6 +183,7 @@ class WorkflowExecutionService:
                             "image_ids": [image.id for image in images],
                             "document_ids": [document.id for document in documents],
                         },
+                        "approved_amount_override": request.approved_amount_override,
                     }
                 ),
                 config=config,
@@ -323,6 +333,22 @@ class WorkflowExecutionService:
         run.route_reasons = state.get("route_reasons")
         run.assessment_summary = _build_assessment_summary(state)
         run.error_code = errors[0]["code"] if errors else None
+        damage_result = state.get("damage_result")
+        if isinstance(damage_result, dict):
+            if damage_result.get("status") == "succeeded":
+                target_image_quality = (
+                    "low_quality"
+                    if damage_result.get("image_quality")
+                    in {"low_light_or_blurry", "occluded"}
+                    else "clear"
+                )
+            elif damage_result.get("status") == "failed":
+                target_image_quality = "failed"
+            else:
+                target_image_quality = None
+            if target_image_quality is not None:
+                for image in await self._evidence.list_images(run.claim_id):
+                    image.quality_status = target_image_quality
         audit = WorkflowAuditRepository(self._session)
         timeline_events: list[tuple[str, str]] = []
         if previous_status == "running" and status != "running":
@@ -451,44 +477,69 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
             "policy_result",
             (
                 "eligible",
+                "verification_status",
                 "coverage_type",
                 "coverage_limit",
                 "deductible",
                 "zero_depreciation",
                 "behavior_flags",
                 "coverage_summary",
+                "summary_status",
+                "summary_warning",
+                "summary_error",
             ),
         ),
         "damage": result_for(
             "damage_result",
-            ("damaged_parts", "severity", "confidence"),
+            (
+                "damaged_parts",
+                "severity",
+                "confidence",
+                "impact_zones",
+                "observed_vehicle_class",
+                "image_quality",
+            ),
         ),
         "claim_history": result_for(
             "claim_history",
-            ("prior_claim_count",),
+            ("prior_claim_count", "prior_fraud_confirmed_count", "reused_evidence_matches"),
         ),
-        "estimate": result_for(
-            "estimate_validation",
-            (
-                "comparison_status",
-                "reported_amount",
-                "variance_score",
-                "comparison_note",
-                "market_range_position",
-                "evidence_coverage",
-                "unbenchmarked_categories",
-                "unmatched_parts",
-                "unmatched_estimate_lines",
-                "estimate_parts_not_image_confirmed",
-                "image_parts_not_on_estimate",
-                "image_comparison_status",
-                "uncovered_market_scopes",
-                "line_comparisons",
-                "document_vehicle_conflict",
-                "partial_reference_overrun",
-                "summary",
+        "estimate": {
+            **result_for(
+                "estimate_validation",
+                (
+                    "comparison_status",
+                    "reported_amount",
+                    "variance_score",
+                    "comparison_note",
+                    "market_range_position",
+                    "evidence_coverage",
+                    "unbenchmarked_categories",
+                    "unmatched_parts",
+                    "unmatched_estimate_lines",
+                    "estimate_parts_not_image_confirmed",
+                    "image_parts_not_on_estimate",
+                    "image_comparison_status",
+                    "uncovered_market_scopes",
+                    "line_comparisons",
+                    "document_vehicle_conflict",
+                    "vehicle_class_conflict",
+                    "timeline_conflicts",
+                    "partial_reference_overrun",
+                    "summary",
+                ),
             ),
-        ),
+            **(
+                {
+                    "estimate_date": state["estimate_extraction"].get("estimate_date"),
+                    "document_incident_date": state["estimate_extraction"].get(
+                        "document_incident_date"
+                    ),
+                }
+                if isinstance(state.get("estimate_extraction"), dict)
+                else {}
+            ),
+        },
         "fraud": {
             **result_for(
                 "fraud_result",
@@ -499,11 +550,19 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                 fraud_analysis.get("summary") if isinstance(fraud_analysis, dict) else None
             ),
             "score_note": (
-                "Educational risk indicator, not a calibrated fraud probability. Historical "
-                "claim frequency and cross-evidence anomalies contribute to the score; policy "
-                "eligibility flags and image uncertainty route for review but are not fraud points."
+                "Risk indicator summarizing historical claim frequency and cross-evidence signals. "
+                "Policy flags and image confidence route for review without adding fraud points."
             ),
         },
+        "settlement": result_for(
+            "settlement_result",
+            (
+                "parts_depreciation",
+                "zero_depreciation_applied",
+                "approved_amount_override",
+                "settlement_notes",
+            ),
+        ),
         "warnings": [
             {"node": item.get("node"), "code": item.get("code"), "message": item.get("message")}
             for item in state.get("warnings", [])

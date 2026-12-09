@@ -23,7 +23,7 @@
     <div class="error-banner" role="alert">{{ policyError }}</div>
   } @else if (!policies.length) {
     <div class="notice-banner" role="status">
-      No mock policy is linked to this account. New demo accounts receive one automatically.
+      No active policy is linked to this account yet.
       <a routerLink="/claims">Return to your claims</a>
     </div>
   } @else {
@@ -59,7 +59,7 @@
               </mat-option>
             }
           </mat-select>
-          <mat-hint>Policy details are sample data for this learning demo.</mat-hint>
+          <mat-hint>Verify the covered vehicle before continuing.</mat-hint>
           @if (form.controls.policyNumber.hasError('required')) {
             <mat-error>Select an insured vehicle.</mat-error>
           }
@@ -77,7 +77,7 @@
             </p>
             <small>
               {{ policy.start_date | date: 'mediumDate' }}–{{ policy.end_date | date: 'mediumDate' }}
-              · Sample policy data
+              · Policy term
             </small>
           </div>
         }
@@ -133,7 +133,7 @@
         <div class="estimate-copy">
           <h2>Garage repair estimate</h2>
           <p>Upload the estimate document on the next step. You can enter its total here for a cross-check.</p>
-          <span class="demo-label">OPTIONAL · THE UPLOADED DOCUMENT IS USED FOR EXTRACTION</span>
+          <span class="demo-label">OPTIONAL · CROSS-CHECKED AGAINST THE UPLOADED ESTIMATE</span>
         </div>
         <mat-form-field appearance="outline" class="estimate-field">
           <mat-label>Optional amount (INR)</mat-label>

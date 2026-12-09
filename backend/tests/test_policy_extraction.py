@@ -126,7 +126,8 @@ def test_policy_extract_api_persists_vision_ocr_method(tmp_path, monkeypatch) ->
             storage = LocalEvidenceStorage(tmp_path)
             application = FastAPI()
             application.include_router(auth_router)
-            application.state.policy_ownership_verifier = object()
+            application.state.policy_ownership_verifier = None
+            application.state.allow_customer_confirmed_policy_demo = True
             application.dependency_overrides[get_db_session] = override_session
             application.dependency_overrides[get_evidence_storage] = lambda: storage
 

@@ -89,6 +89,7 @@ class ReviewDecision(BaseModel):
     ] = "unknown"
     recommended_route: ClaimRoute | None = None
     evidence_snapshot: dict[str, list[int]] | None = None
+    approved_amount_override: float | None = Field(default=None, gt=0)
 
     @field_validator("reason", "reviewer_id")
     @classmethod

@@ -110,7 +110,7 @@ async def list_claims(
 async def list_review_queue(
     limit: int = Query(default=20, ge=1, le=100),
     offset: int = Query(default=0, ge=0),
-    bucket: Literal["all", "actionable", "handled"] = Query(default="all"),
+    bucket: Literal["all", "actionable", "handled", "auto_approved"] = Query(default="all"),
     user: User = Depends(
         require_roles(
             Role.CLAIMS_OFFICER,
@@ -120,7 +120,7 @@ async def list_review_queue(
     ),
     session: AsyncSession = Depends(get_db_session),
 ) -> ReviewQueueResponse:
-    rows, total, actionable_total, handled_total, all_total = (
+    rows, total, actionable_total, handled_total, all_total, auto_approved_total = (
         await WorkflowRunRepository(session).list_review_queue(
             role=user.role,
             reviewer_id=user.id,
@@ -157,6 +157,7 @@ async def list_review_queue(
         actionable_total=actionable_total,
         handled_total=handled_total,
         all_total=all_total,
+        auto_approved_total=auto_approved_total,
         limit=limit,
         offset=offset,
     )
@@ -597,6 +598,14 @@ def _assessment_response(
         )
     settlement = None
     if settlement_result is not None:
+        settlement_summary_meta = (
+            (run.assessment_summary or {}).get("settlement")
+            if isinstance(run.assessment_summary, dict)
+            else None
+        )
+        settlement_meta = (
+            settlement_summary_meta if isinstance(settlement_summary_meta, dict) else {}
+        )
         settlement = SettlementSummaryResponse(
             status=settlement_result.status,
             currency=settlement_result.currency,
@@ -626,6 +635,9 @@ def _assessment_response(
                 else None
             ),
             rule_version=settlement_result.rule_version,
+            parts_depreciation=settlement_meta.get("parts_depreciation"),
+            zero_depreciation_applied=settlement_meta.get("zero_depreciation_applied"),
+            settlement_notes=settlement_meta.get("settlement_notes"),
         )
     is_customer = not include_staff_summary
     customer_route = run.route

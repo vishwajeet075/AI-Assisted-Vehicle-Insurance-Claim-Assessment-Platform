@@ -40,6 +40,7 @@ class WorkflowRunRepository:
         int,
         int,
         int,
+        int,
     ]:
         latest_runs = (
             select(
@@ -64,15 +65,18 @@ class WorkflowRunRepository:
 
         actionable = self._actionable_filter(role)
         history = self._has_review_by_user(reviewer_id, role)
+        auto_approved = self._auto_approved_filter(role)
         if role not in {"claims_officer", "fraud_investigator", "admin"}:
             raise ValueError(f"Role {role} cannot access a staff claim queue.")
         if bucket == "actionable":
             query = query.where(actionable)
         elif bucket == "handled":
             query = query.where(history)
+        elif bucket == "auto_approved":
+            query = query.where(auto_approved)
         elif bucket == "all":
             if role != "admin":
-                query = query.where(or_(actionable, history))
+                query = query.where(or_(actionable, history, auto_approved))
         else:
             raise ValueError(f"Unknown review queue bucket: {bucket}.")
 
@@ -92,6 +96,14 @@ class WorkflowRunRepository:
             .where(history)
         )
         handled_total = int(await self._session.scalar(handled_count_query) or 0)
+        auto_approved_count_query = (
+            select(func.count())
+            .select_from(Claim)
+            .outerjoin(latest_runs, latest_runs.c.claim_id == Claim.id)
+            .outerjoin(WorkflowRun, WorkflowRun.id == latest_runs.c.run_id)
+            .where(auto_approved)
+        )
+        auto_approved_total = int(await self._session.scalar(auto_approved_count_query) or 0)
         all_count_query = (
             select(func.count())
             .select_from(Claim)
@@ -99,7 +111,7 @@ class WorkflowRunRepository:
             .outerjoin(WorkflowRun, WorkflowRun.id == latest_runs.c.run_id)
         )
         if role != "admin":
-            all_count_query = all_count_query.where(or_(actionable, history))
+            all_count_query = all_count_query.where(or_(actionable, history, auto_approved))
         all_total = int(await self._session.scalar(all_count_query) or 0)
         result = await self._session.execute(
             query.order_by(Claim.updated_at.desc(), Claim.id.desc()).limit(limit).offset(offset)
@@ -114,7 +126,7 @@ class WorkflowRunRepository:
             )
             for claim, run, is_actionable, last_decision, last_reviewed_at in result.unique().all()
         ]
-        return rows, total, actionable_total, handled_total, all_total
+        return rows, total, actionable_total, handled_total, all_total, auto_approved_total
 
     async def has_review_by_user(
         self,
@@ -160,6 +172,15 @@ class WorkflowRunRepository:
         if role == "fraud_investigator":
             return and_(waiting, WorkflowRun.route == "fraud_investigation")
         return and_(waiting, WorkflowRun.route.is_not(None))
+
+    @staticmethod
+    def _auto_approved_filter(role: str):
+        if role in {"claims_officer", "admin"}:
+            return and_(
+                Claim.status == "approved",
+                WorkflowRun.route == "auto_approve",
+            )
+        return Claim.id < 0
 
     @staticmethod
     def _has_review_by_user(reviewer_id: int, reviewer_role: str):

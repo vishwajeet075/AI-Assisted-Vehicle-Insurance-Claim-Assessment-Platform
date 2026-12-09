@@ -430,3 +430,69 @@ def test_image_loader_reads_only_image_refs_for_claim(tmp_path, monkeypatch) -> 
         ]
 
     asyncio.run(exercise())
+
+
+def test_damage_assessment_extracts_vision_metadata_and_normalizes_aliases(monkeypatch) -> None:
+    def fake_client():
+        class FakeCompletions:
+            async def create(self, **kwargs):
+                return SimpleNamespace(
+                    choices=[
+                        SimpleNamespace(
+                            message=SimpleNamespace(
+                                content=json.dumps(
+                                    {
+                                        "damaged_parts": ["front bumper", "hood"],
+                                        "severity": "moderate",
+                                        "confidence": 0.87,
+                                        "impact_zones": ["front_left"],
+                                        "observed_vehicle_class": "Compact SUV",
+                                        "image_quality": "blurry",
+                                    }
+                                )
+                            ),
+                            finish_reason="stop",
+                        )
+                    ]
+                )
+
+        class FakeClient:
+            chat = SimpleNamespace(completions=FakeCompletions())
+
+            async def close(self) -> None:
+                return None
+
+        return FakeClient()
+
+    class FakeImageLoader:
+        async def load_images(self, state):
+            return [
+                EvidenceImage(
+                    evidence_id=102,
+                    mime_type="image/jpeg",
+                    content=b"\xff\xd8\xffsynthetic-image",
+                )
+            ]
+
+    monkeypatch.setattr(
+        "app.workflow.openai_damage.AsyncOpenAI",
+        lambda **kwargs: fake_client(),
+    )
+    agent = OpenAICompatibleDamageAssessmentAgent(
+        api_key=SecretStr("local-test-key"),
+        base_url=_BASE_URL,
+        model=_DAMAGE_MODEL,
+        image_loader=FakeImageLoader(),
+    )
+
+    try:
+        result = asyncio.run(agent.damage_assessment(_claim_state()))
+    finally:
+        asyncio.run(agent.aclose())
+
+    assert result["status"] == "succeeded"
+    assert result["damaged_parts"] == ["BUMPER", "HOOD"]
+    assert result["impact_zones"] == ["front", "left"]
+    assert result["observed_vehicle_class"] == "compact_suv"
+    assert result["image_quality"] == "low_light_or_blurry"
+

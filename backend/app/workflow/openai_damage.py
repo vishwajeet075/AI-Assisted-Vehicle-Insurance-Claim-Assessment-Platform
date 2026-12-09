@@ -15,6 +15,7 @@ from app.workflow.state import ClaimState, DamageResult
 from app.workflow.tracing import provider_error_details, trace_agent_event
 
 _REQUEST_TIMEOUT_SECONDS = 60
+_OUTPUT_TOKEN_BUDGETS = (512, 1024)
 class ImageLoader(Protocol):
     async def load_images(self, state: ClaimState) -> list[EvidenceImage]: ...
 
@@ -26,7 +27,11 @@ unclear, use unknown severity and low confidence. Select damaged part names only
 from the valid-vehicle-part keys supplied in the user prompt. Never invent or
 return a part name outside that catalog. Severity MUST be exactly one of minor, moderate, severe, or
 unknown. Do not use low, medium, high, or critical. Return only a JSON object
-with damaged_parts, severity, and confidence. Confidence must be between 0 and 1.
+with damaged_parts, severity, confidence, impact_zones, observed_vehicle_class,
+and image_quality. Confidence must be between 0 and 1. impact_zones must list
+applicable zones from front, rear, left, right, top. observed_vehicle_class
+must be one of hatchback, compact_suv, sedan, suv, or unknown. image_quality
+must be one of clear, low_light_or_blurry, or occluded.
 """.strip()
 
 
@@ -36,6 +41,79 @@ class _DamageOutput(BaseModel):
     damaged_parts: list[str] = Field(min_length=1, max_length=20)
     severity: Literal["minor", "moderate", "severe", "unknown"]
     confidence: float = Field(ge=0, le=1)
+    impact_zones: list[Literal["front", "rear", "left", "right", "top"]] | None = None
+    observed_vehicle_class: (
+        Literal["hatchback", "compact_suv", "sedan", "suv", "unknown"] | None
+    ) = None
+    image_quality: Literal["clear", "low_light_or_blurry", "occluded"] | None = None
+
+    @field_validator("impact_zones", mode="before")
+    @classmethod
+    def normalize_impact_zones(cls, value: object) -> object:
+        if value is None:
+            return None
+        if isinstance(value, str):
+            raw_items = [value]
+        elif isinstance(value, list):
+            raw_items = value
+        else:
+            return None
+        allowed = {"front", "rear", "left", "right", "top"}
+        normalized: list[str] = []
+        zone_aliases = {
+            "back": "rear",
+            "driver": "left",
+            "passenger": "right",
+            "roof": "top",
+        }
+        for item in raw_items:
+            if not isinstance(item, str):
+                continue
+            tokens = item.casefold().replace("-", " ").replace("_", " ").split()
+            for token in tokens:
+                mapped = zone_aliases.get(token, token)
+                if mapped in allowed and mapped not in normalized:
+                    normalized.append(mapped)
+        return normalized or None
+
+    @field_validator("observed_vehicle_class", mode="before")
+    @classmethod
+    def normalize_vehicle_class(cls, value: object) -> object:
+        if value is None or not isinstance(value, str):
+            return None
+        key = " ".join(value.casefold().replace("-", " ").replace("_", " ").split())
+        aliases = {
+            "hatchback": "hatchback",
+            "hatch": "hatchback",
+            "compact suv": "compact_suv",
+            "subcompact suv": "compact_suv",
+            "crossover": "compact_suv",
+            "sedan": "sedan",
+            "saloon": "sedan",
+            "suv": "suv",
+            "unknown": "unknown",
+        }
+        return aliases.get(key, "unknown")
+
+    @field_validator("image_quality", mode="before")
+    @classmethod
+    def normalize_image_quality(cls, value: object) -> object:
+        if value is None or not isinstance(value, str):
+            return None
+        key = " ".join(value.casefold().replace("-", " ").replace("_", " ").split())
+        aliases = {
+            "clear": "clear",
+            "good": "clear",
+            "sharp": "clear",
+            "low light": "low_light_or_blurry",
+            "blurry": "low_light_or_blurry",
+            "low light or blurry": "low_light_or_blurry",
+            "dark": "low_light_or_blurry",
+            "occluded": "occluded",
+            "blocked": "occluded",
+            "obstructed": "occluded",
+        }
+        return aliases.get(key)
 
     @field_validator("damaged_parts", mode="before")
     @classmethod
@@ -186,19 +264,70 @@ class OpenAICompatibleDamageAssessmentAgent:
         )
 
         try:
-            response = await asyncio.wait_for(
-                self._client.chat.completions.create(
-                    model=self.model,
-                    messages=[
-                        {"role": "system", "content": _SYSTEM_INSTRUCTION},
-                        {"role": "user", "content": content},
-                    ],
-                    response_format={"type": "json_object"},
-                    temperature=0,
-                    max_tokens=512,
-                ),
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-            )
+            parsed: _DamageOutput | None = None
+            response_content: str | None = None
+            for attempt, max_tokens in enumerate(_OUTPUT_TOKEN_BUDGETS):
+                response = await asyncio.wait_for(
+                    self._client.chat.completions.create(
+                        model=self.model,
+                        messages=[
+                            {"role": "system", "content": _SYSTEM_INSTRUCTION},
+                            {"role": "user", "content": content},
+                        ],
+                        response_format={"type": "json_object"},
+                        temperature=0,
+                        max_tokens=max_tokens,
+                    ),
+                    timeout=_REQUEST_TIMEOUT_SECONDS,
+                )
+                choice = response.choices[0] if response.choices else None
+                response_content = choice.message.content if choice is not None else None
+                finish_reason = (
+                    getattr(choice, "finish_reason", None) if choice is not None else None
+                )
+                if not isinstance(response_content, str) or not response_content:
+                    if finish_reason == "length" and attempt == 0:
+                        continue
+                    raise AgentExecutionError(
+                        "llm_output_truncated"
+                        if finish_reason == "length"
+                        else "llm_empty_response",
+                        "The AI platform returned an empty damage-assessment response.",
+                        retryable=True,
+                    )
+                try:
+                    parsed = _DamageOutput.model_validate_json(
+                        unwrap_json_fence(response_content)
+                    )
+                    break
+                except ValidationError as error:
+                    if finish_reason == "length" and attempt == 0:
+                        continue
+                    trace_agent_event(
+                        enabled=self._trace_enabled,
+                        agent="damage_assessment",
+                        model=self.model,
+                        event="provider_invalid_output",
+                        payload={
+                            "response_preview": response_content[:300],
+                            "response_truncated": len(response_content) > 300,
+                            "finish_reason": finish_reason,
+                            "content_length": len(response_content),
+                            "validation_errors": [
+                                {
+                                    "location": item["loc"],
+                                    "type": item["type"],
+                                    "message": item["msg"],
+                                }
+                                for item in error.errors(include_input=False)
+                            ],
+                        },
+                    )
+                    raise AgentExecutionError(
+                        "llm_invalid_output",
+                        "The AI platform returned damage-assessment data that did not match "
+                        "the required schema.",
+                    ) from error
         except (APITimeoutError, TimeoutError) as error:
             raise AgentExecutionError(
                 "llm_request_timeout",
@@ -230,47 +359,11 @@ class OpenAICompatibleDamageAssessmentAgent:
                 "The AI platform returned an error for the damage-assessment request.",
             ) from error
 
-        response_content = (
-            response.choices[0].message.content
-            if response.choices
-            else None
-        )
-        if not isinstance(response_content, str) or not response_content:
-            raise AgentExecutionError(
-                "llm_empty_response",
-                "The AI platform returned an empty damage-assessment response.",
-                retryable=True,
-            )
-        try:
-            parsed = _DamageOutput.model_validate_json(
-                unwrap_json_fence(response_content)
-            )
-        except ValidationError as error:
-            trace_agent_event(
-                enabled=self._trace_enabled,
-                agent="damage_assessment",
-                model=self.model,
-                event="provider_invalid_output",
-                payload={
-                    "response_preview": response_content[:300],
-                    "response_truncated": len(response_content) > 300,
-                    "finish_reason": response.choices[0].finish_reason,
-                    "content_length": len(response_content),
-                    "validation_errors": [
-                        {
-                            "location": item["loc"],
-                            "type": item["type"],
-                            "message": item["msg"],
-                        }
-                        for item in error.errors(include_input=False)
-                    ],
-                },
-            )
+        if parsed is None or response_content is None:
             raise AgentExecutionError(
                 "llm_invalid_output",
-                "The AI platform returned damage-assessment data that did not match "
-                "the required schema.",
-            ) from error
+                "The AI platform did not return valid damage-assessment data.",
+            )
 
         normalized_parts: list[str] = []
         unsupported_parts: list[str] = []
@@ -298,13 +391,20 @@ class OpenAICompatibleDamageAssessmentAgent:
                 "The AI platform returned vehicle parts outside the active repair-cost catalog.",
             )
 
-        return {
+        result: DamageResult = {
             "status": "succeeded",
             "damaged_parts": normalized_parts,
             "severity": parsed.severity,
             "confidence": parsed.confidence,
             "repair_cost_version": catalog_version,
         }
+        if parsed.impact_zones:
+            result["impact_zones"] = parsed.impact_zones
+        if parsed.observed_vehicle_class is not None:
+            result["observed_vehicle_class"] = parsed.observed_vehicle_class
+        if parsed.image_quality is not None:
+            result["image_quality"] = parsed.image_quality
+        return result
 
     async def aclose(self) -> None:
         if self._client is not None:

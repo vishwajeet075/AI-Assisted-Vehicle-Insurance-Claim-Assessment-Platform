@@ -22,7 +22,7 @@
         {{
           isRegister
             ? registrationEnabled
-              ? 'We’ll read the policy for you. Check the details, then create your secure workspace.'
+              ? 'Upload your policy PDF and confirm the extracted details to set up your account.'
               : 'Independent policy ownership verification is not configured, so new accounts cannot be created.'
             : 'Share what happened, add your evidence, and keep every update close at hand.'
         }}
@@ -78,7 +78,7 @@
       <span class="art-spark spark-two">✦</span>
     </div>
 
-    <p class="story-footnote">A learning project using synthetic policy data.</p>
+    <p class="story-footnote">Claimwise · Vehicle Claim Assessment Portal</p>
   </section>
 
   <section class="auth-panel">
@@ -90,7 +90,9 @@
       <p class="auth-intro">
         {{
           isRegister
-            ? 'Start with your policy. We’ll organize the important details for you.'
+            ? registrationEnabled
+              ? 'Start with your policy. Check the extracted details before creating your account.'
+              : 'Start with your policy. We’ll organize the important details for you.'
             : 'Sign in to pick up where you left off.'
         }}
       </p>
@@ -166,7 +168,7 @@
                 <path d="M10 2.5 4 5v4.2c0 3.8 2.5 6.7 6 8.3 3.5-1.6 6-4.5 6-8.3V5l-6-2.5Z"></path>
                 <path d="m7.5 9.8 1.7 1.7 3.5-3.7"></path>
               </svg>
-              <p>Your policy is used to set up this demo account. It is not verified with an insurer.</p>
+              <p>Policy details are extracted from your uploaded document to prefill your profile.</p>
             </div>
           </section>
 
@@ -186,7 +188,7 @@
                   <p>Check that these details match your document.</p>
                 </div>
                 @if (supportedVehicle) {
-                  <span class="policy-supported"><span>✓</span> In our demo catalog</span>
+                  <span class="policy-supported"><span>✓</span> Supported vehicle</span>
                 } @else {
                   <span class="policy-unsupported">Vehicle not supported</span>
                 }
@@ -413,9 +415,6 @@
         <a [routerLink]="isRegister ? '/login' : '/register'">
           {{ isRegister ? 'Sign in' : 'Create an account' }}
         </a>
-      </p>
-      <p class="auth-disclaimer">
-        This educational demo uses synthetic policy data. It does not provide real insurance decisions.
       </p>
     </div>
   </section>

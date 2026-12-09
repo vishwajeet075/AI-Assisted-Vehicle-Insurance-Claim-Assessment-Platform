@@ -13,6 +13,7 @@ from app.workflow.state import ClaimState, FraudAnalysisResult
 from app.workflow.tracing import provider_error_details, trace_agent_event
 
 _REQUEST_TIMEOUT_SECONDS = 30
+_OUTPUT_TOKEN_BUDGETS = (512, 1024)
 
 _SYSTEM_INSTRUCTION = """
 Analyze the supplied claim facts only for cross-evidence inconsistencies. Do
@@ -32,8 +33,9 @@ Do not flag document_damage_mismatch merely because a garage estimate contains
 an extra part or component. An extra estimate item is a document-review question,
 not evidence of fraud, unless the supplied facts explicitly contradict whether
 that item was damaged or involved. When unsure, return no document anomaly.
-Do not infer a front/rear or left/right conflict: the current damage output does
-not include verified impact location.
+Only flag a directional front/rear or left/right conflict as
+description_damage_mismatch when damage.impact_zones is supplied and explicitly
+contradicts the impact side reported in the description.
 """.strip()
 
 
@@ -131,6 +133,7 @@ class OpenAICompatibleFraudAnalysisAgent:
             if isinstance(item, dict)
         ][:50]
         model_input = {
+            "incident_at": state.get("incident_at"),
             "incident_description": state.get("intake_result", {}).get(
                 "normalized_description",
                 state["description"],
@@ -141,6 +144,11 @@ class OpenAICompatibleFraudAnalysisAgent:
             },
             "damage": state.get("damage_result"),
             "garage_estimate_items": repair_items,
+            "estimate_dates": {
+                "estimate_date": extraction.get("estimate_date"),
+                "document_incident_date": extraction.get("document_incident_date"),
+                "timeline_conflicts": estimate.get("timeline_conflicts", []),
+            },
             "image_estimate_comparison": {
                 "estimate_parts_not_image_confirmed": estimate.get(
                     "estimate_parts_not_image_confirmed", []
@@ -168,16 +176,89 @@ class OpenAICompatibleFraudAnalysisAgent:
         )
 
         try:
-            response = await asyncio.wait_for(
-                self._client.chat.completions.create(
-                    model=self.model,
-                    messages=messages,
-                    response_format={"type": "json_object"},
-                    temperature=0,
-                    max_tokens=512,
-                ),
-                timeout=_REQUEST_TIMEOUT_SECONDS,
-            )
+            parsed: _FraudAnalysisOutput | None = None
+            for attempt, max_tokens in enumerate(_OUTPUT_TOKEN_BUDGETS):
+                response = await asyncio.wait_for(
+                    self._client.chat.completions.create(
+                        model=self.model,
+                        messages=messages,
+                        response_format={"type": "json_object"},
+                        temperature=0,
+                        max_tokens=max_tokens,
+                    ),
+                    timeout=_REQUEST_TIMEOUT_SECONDS,
+                )
+                choice = response.choices[0] if response.choices else None
+                content = choice.message.content if choice is not None else None
+                finish_reason = (
+                    getattr(choice, "finish_reason", None) if choice is not None else None
+                )
+                if not isinstance(content, str) or not content:
+                    if finish_reason == "length" and attempt == 0:
+                        trace_agent_event(
+                            enabled=self._trace_enabled,
+                            agent="fraud_analysis",
+                            model=self.model,
+                            event="truncated_response_retry",
+                            payload={
+                                "attempt": attempt + 1,
+                                "next_max_tokens": _OUTPUT_TOKEN_BUDGETS[1],
+                            },
+                        )
+                        continue
+                    raise AgentExecutionError(
+                        "llm_output_truncated"
+                        if finish_reason == "length"
+                        else "llm_empty_response",
+                        "The AI platform returned an empty fraud-analysis response.",
+                        retryable=True,
+                    )
+                try:
+                    parsed = _FraudAnalysisOutput.model_validate_json(unwrap_json_fence(content))
+                    break
+                except ValidationError as error:
+                    if finish_reason == "length" and attempt == 0:
+                        trace_agent_event(
+                            enabled=self._trace_enabled,
+                            agent="fraud_analysis",
+                            model=self.model,
+                            event="truncated_response_retry",
+                            payload={
+                                "attempt": attempt + 1,
+                                "next_max_tokens": _OUTPUT_TOKEN_BUDGETS[1],
+                            },
+                        )
+                        continue
+                    trace_agent_event(
+                        enabled=self._trace_enabled,
+                        agent="fraud_analysis",
+                        model=self.model,
+                        event="provider_invalid_output",
+                        payload={
+                            "response_preview": content[:300],
+                            "response_truncated": len(content) > 300,
+                            "finish_reason": finish_reason,
+                            "content_length": len(content),
+                            "attempt_number": attempt + 1,
+                            "max_tokens": max_tokens,
+                            "validation_errors": [
+                                {
+                                    "location": item["loc"],
+                                    "type": item["type"],
+                                    "message": item["msg"],
+                                }
+                                for item in error.errors(include_input=False)
+                            ],
+                        },
+                    )
+                    raise AgentExecutionError(
+                        "llm_output_truncated"
+                        if finish_reason == "length"
+                        else "llm_invalid_output",
+                        "The AI platform returned fraud-analysis data that did not match "
+                        "the required schema.",
+                        retryable=finish_reason == "length",
+                    ) from error
         except (APITimeoutError, TimeoutError) as error:
             raise AgentExecutionError(
                 "llm_request_timeout",
@@ -209,47 +290,24 @@ class OpenAICompatibleFraudAnalysisAgent:
                 "The AI platform returned an error for fraud analysis.",
             ) from error
 
-        content = response.choices[0].message.content if response.choices else None
-        if not isinstance(content, str) or not content:
-            raise AgentExecutionError(
-                "llm_empty_response",
-                "The AI platform returned an empty fraud-analysis response.",
-                retryable=True,
-            )
-        try:
-            parsed = _FraudAnalysisOutput.model_validate_json(unwrap_json_fence(content))
-        except ValidationError as error:
-            trace_agent_event(
-                enabled=self._trace_enabled,
-                agent="fraud_analysis",
-                model=self.model,
-                event="provider_invalid_output",
-                payload={
-                    "response_preview": content[:300],
-                    "response_truncated": len(content) > 300,
-                    "finish_reason": response.choices[0].finish_reason,
-                    "content_length": len(content),
-                    "validation_errors": [
-                        {
-                            "location": item["loc"],
-                            "type": item["type"],
-                            "message": item["msg"],
-                        }
-                        for item in error.errors(include_input=False)
-                    ],
-                },
-            )
+        if parsed is None:
             raise AgentExecutionError(
                 "llm_invalid_output",
-                "The AI platform returned fraud-analysis data that did not match "
-                "the required schema.",
-            ) from error
+                "The AI platform did not return valid fraud-analysis data.",
+            )
 
         indicators = parsed.anomaly_indicators
         summary = parsed.summary
-        if "description_damage_mismatch" in indicators and not _explicitly_denies_assessed_damage(
-            state["description"],
-            state.get("damage_result", {}).get("damaged_parts", []),
+        damage = state.get("damage_result") or {}
+        if "description_damage_mismatch" in indicators and not (
+            _explicitly_denies_assessed_damage(
+                state["description"],
+                damage.get("damaged_parts", []),
+            )
+            or _has_directional_impact_conflict(
+                state["description"],
+                damage.get("impact_zones"),
+            )
         ):
             indicators = [
                 indicator for indicator in indicators if indicator != "description_damage_mismatch"
@@ -257,7 +315,7 @@ class OpenAICompatibleFraudAnalysisAgent:
             summary = (
                 "A proposed description-damage mismatch was suppressed because "
                 "the supplied description does not explicitly deny an assessed "
-                "damaged part."
+                "damaged part or contradict observed impact zones."
             )
 
         return {
@@ -302,4 +360,26 @@ def _explicitly_denies_assessed_damage(
             )
             if any(re.search(pattern, normalized_description) for pattern in patterns):
                 return True
+    return False
+
+
+def _has_directional_impact_conflict(
+    description: str,
+    impact_zones: object,
+) -> bool:
+    if not isinstance(impact_zones, list) or not impact_zones:
+        return False
+    zones = {str(zone).casefold() for zone in impact_zones}
+    normalized = " ".join(description.casefold().split())
+    claims_front = bool(
+        re.search(r"\bfront(?:al)?\s+(?:collision|impact|end|hit|crash)\b", normalized)
+    )
+    claims_rear = bool(
+        re.search(r"\brear(?:\s*-?\s*end)?\s+(?:collision|impact|hit|crash)\b", normalized)
+        or re.search(r"\bhit\s+(?:from\s+)?(?:the\s+)?rear\b", normalized)
+    )
+    if claims_front and not claims_rear and "front" not in zones and "rear" in zones:
+        return True
+    if claims_rear and not claims_front and "rear" not in zones and "front" in zones:
+        return True
     return False
