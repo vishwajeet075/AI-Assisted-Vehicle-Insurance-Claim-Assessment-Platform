@@ -1,7 +1,9 @@
 from datetime import date
 from decimal import Decimal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
+
+from app.auth.schemas import ConfirmedPolicyFacts
 
 
 class DemoVehicleResponse(BaseModel):
@@ -10,6 +12,13 @@ class DemoVehicleResponse(BaseModel):
     vehicle_make: str
     vehicle_model: str
     vehicle_year: int
+
+
+class AddPolicyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    policy_document_id: int = Field(gt=0)
+    confirmed_policy: ConfirmedPolicyFacts
 
 
 class PolicyResponse(BaseModel):
@@ -26,3 +35,6 @@ class PolicyResponse(BaseModel):
     coverage_limit: Decimal
     deductible: Decimal
     zero_dep: bool
+    insurer_name: str | None = None
+    verification_status: str | None = None
+    open_claim_count: int = 0

@@ -41,6 +41,9 @@ class AgentResult(TypedDict):
 class IntakeResult(AgentResult):
     accident_type: NotRequired[str]
     normalized_description: NotRequired[str]
+    claimed_impact_zones: NotRequired[list[str]]
+    flood_or_fire_risk: NotRequired[bool]
+    drivable: NotRequired[bool]
 
 
 class PolicyResult(AgentResult):
@@ -51,6 +54,10 @@ class PolicyResult(AgentResult):
     deductible: NotRequired[float]
     behavior_flags: NotRequired[list[str]]
     zero_depreciation: NotRequired[bool]
+    insured_declared_value: NotRequired[float | None]
+    add_ons: NotRequired[list[str]]
+    insurer_clearance_flags: NotRequired[list[str]]
+    insurer_reference_id: NotRequired[str | None]
     coverage_summary: NotRequired[str]
     summary_status: NotRequired[Literal["succeeded", "fallback"]]
     summary_warning: NotRequired[str]
@@ -67,6 +74,11 @@ class DamageResult(AgentResult):
         Literal["hatchback", "compact_suv", "sedan", "suv", "unknown"]
     ]
     image_quality: NotRequired[Literal["clear", "low_light_or_blurry", "occluded"]]
+    observed_registration: NotRequired[str]
+    photo_authenticity: NotRequired[
+        Literal["natural_photo", "suspected_synthetic_or_ai", "screen_recapture", "uncertain"]
+    ]
+    authenticity_cues: NotRequired[list[str]]
 
 
 class EstimateLineItem(TypedDict):
@@ -84,6 +96,9 @@ class EstimateExtractionResult(AgentResult):
     reported_amount: NotRequired[float]
     manual_reported_amount: NotRequired[float | None]
     currency: NotRequired[str]
+    extraction_reflection_feedback: NotRequired[str | None]
+    extraction_reflected: NotRequired[bool]
+    reconciled_after_reflection: NotRequired[bool]
     source_evidence_id: NotRequired[int]
     extraction_method: NotRequired[str]
     garage_name: NotRequired[str | None]
@@ -119,6 +134,7 @@ class MarketEstimateResult(AgentResult):
     scope_estimates: NotRequired[list[dict[str, object]]]
     uncovered_scopes: NotRequired[list[str]]
     cost_breakdown: NotRequired[dict[str, dict[str, float]]]
+    tax_validation: NotRequired[dict[str, object]]
     source_ids: NotRequired[list[str]]
     sources: NotRequired[list[MarketEstimateSource]]
     notes: NotRequired[str]
@@ -127,13 +143,22 @@ class MarketEstimateResult(AgentResult):
 class ClaimHistoryResult(AgentResult):
     prior_claim_count: NotRequired[int]
     prior_fraud_confirmed_count: NotRequired[int]
+    same_policy_prior_claim_count: NotRequired[int]
+    other_vehicles_prior_claim_count: NotRequired[int]
+    same_policy_open_claims: NotRequired[list[dict[str, object]]]
+    same_incident_date_claims: NotRequired[list[dict[str, object]]]
     reused_evidence_matches: NotRequired[list[dict[str, object]]]
+    perceptually_similar_evidence: NotRequired[list[dict[str, object]]]
+    cross_account_vehicle_claims: NotRequired[list[dict[str, object]]]
+    prior_claimed_parts: NotRequired[list[dict[str, object]]]
+    evidence_forensics: NotRequired[dict[str, object]]
 
 
 class EstimateValidationResult(AgentResult):
     expected_amount: NotRequired[float]
     reported_amount: NotRequired[float]
     variance_score: NotRequired[float | None]
+    midpoint_deviation_pct: NotRequired[float | None]
     comparison_status: NotRequired[Literal["complete", "incomplete", "demo_total", "market_range"]]
     comparison_note: NotRequired[str]
     expected_min: NotRequired[float]
@@ -156,10 +181,18 @@ class EstimateValidationResult(AgentResult):
     summary_error: NotRequired[str]
     document_vehicle_conflict: NotRequired[dict[str, str | list[str]] | None]
     vehicle_class_conflict: NotRequired[dict[str, str] | None]
+    vehicle_registration_conflict: NotRequired[dict[str, str] | None]
     timeline_conflicts: NotRequired[list[dict[str, str]]]
     partial_reference_overrun: NotRequired[float | None]
     evidence_risk_signals: NotRequired[list[str]]
     line_comparisons: NotRequired[list[dict[str, object]]]
+    tax_validation: NotRequired[dict[str, object]]
+    constructive_total_loss_risk: NotRequired[bool]
+    policy_exclusion_warnings: NotRequired[list[str]]
+    cited_policy_clauses: NotRequired[list[dict[str, object]]]
+    garage_verification: NotRequired[dict[str, object]]
+    evidence_reconciliation: NotRequired[dict[str, object]]
+    prompt_injection_signals: NotRequired[list[str]]
 
 
 class FraudAnalysisResult(AgentResult):
@@ -169,9 +202,27 @@ class FraudAnalysisResult(AgentResult):
 
 class FraudResult(AgentResult):
     score: NotRequired[int]
+    base_score: NotRequired[int]
+    risk_floor: NotRequired[int]
     category: NotRequired[RiskCategory]
     components: NotRequired[dict[str, float]]
     evidence_risk_signals: NotRequired[list[str]]
+    risk_floor_triggers: NotRequired[list[str]]
+    approval_eligibility: NotRequired[dict[str, object]]
+
+
+class InvestigationToolTraceItem(TypedDict):
+    step: int
+    tool: str
+    observation: str
+
+
+class InvestigationResult(AgentResult):
+    triggered_by: NotRequired[list[str]]
+    executive_brief: NotRequired[str]
+    key_findings: NotRequired[list[str]]
+    recommended_actions: NotRequired[list[str]]
+    tool_trace: NotRequired[list[InvestigationToolTraceItem]]
 
 
 class SettlementResult(AgentResult):
@@ -184,6 +235,7 @@ class SettlementResult(AgentResult):
     currency: NotRequired[str]
     rule_version: NotRequired[str]
     parts_depreciation: NotRequired[float]
+    excluded_consumables: NotRequired[float]
     zero_depreciation_applied: NotRequired[bool]
     approved_amount_override: NotRequired[float]
     settlement_notes: NotRequired[str]
@@ -229,6 +281,7 @@ class ClaimState(TypedDict):
     description: str
     evidence_refs: list[EvidenceReference]
     reported_repair_amount: float | None
+    extraction_reflection_feedback: NotRequired[str | None]
     workflow_status: NotRequired[WorkflowStatus]
     intake_result: NotRequired[IntakeResult]
     policy_result: NotRequired[PolicyResult]
@@ -239,6 +292,7 @@ class ClaimState(TypedDict):
     estimate_validation: NotRequired[EstimateValidationResult]
     fraud_analysis: NotRequired[FraudAnalysisResult]
     fraud_result: NotRequired[FraudResult]
+    investigation_result: NotRequired[InvestigationResult]
     route: NotRequired[ClaimRoute]
     route_reasons: NotRequired[list[str]]
     review_request: NotRequired[ReviewRequest]

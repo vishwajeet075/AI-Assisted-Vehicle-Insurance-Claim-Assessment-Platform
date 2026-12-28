@@ -32,6 +32,14 @@ export const routes: Routes = [
         canActivate: [customerGuard]
       },
       {
+        path: 'policies',
+        loadComponent: () =>
+          import('./pages/vehicles-policies/vehicles-policies.component').then(
+            (module) => module.VehiclesPoliciesComponent
+          ),
+        canActivate: [customerGuard]
+      },
+      {
         path: 'claims/new',
         loadComponent: () =>
           import('./pages/claim-create/claim-create.component').then(
@@ -51,6 +59,14 @@ export const routes: Routes = [
         loadComponent: () =>
           import('./pages/review-queue/review-queue.component').then(
             (module) => module.ReviewQueueComponent
+          ),
+        canActivate: [staffGuard]
+      },
+      {
+        path: 'analytics',
+        loadComponent: () =>
+          import('./pages/analytics-dashboard/analytics-dashboard.component').then(
+            (module) => module.AnalyticsDashboardComponent
           ),
         canActivate: [staffGuard]
       }

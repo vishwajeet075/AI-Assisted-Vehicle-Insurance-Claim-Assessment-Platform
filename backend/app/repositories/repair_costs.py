@@ -2,8 +2,15 @@ from collections.abc import Sequence
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
-from app.db.models import RepairCostMaster, RepairPriceReference
+from app.db.models import (
+    CatalogPriceEntry,
+    RepairCostMaster,
+    RepairPriceReference,
+    RepairTaxonomy,
+    VehicleCatalog,
+)
 
 
 class RepairCostRepository:
@@ -54,3 +61,50 @@ class RepairPriceReferenceRepository:
             )
         )
         return list(result.scalars().all())
+
+
+class NormalizedRepairCatalogRepository:
+    def __init__(self, session: AsyncSession) -> None:
+        self._session = session
+
+    async def list_active_bundle(
+        self,
+    ) -> tuple[list[VehicleCatalog], list[RepairTaxonomy], list[CatalogPriceEntry]]:
+        vehicles = list(
+            (
+                await self._session.execute(
+                    select(VehicleCatalog)
+                    .where(VehicleCatalog.active.is_(True))
+                    .order_by(VehicleCatalog.make, VehicleCatalog.model, VehicleCatalog.year_from)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        taxonomy = list(
+            (
+                await self._session.execute(
+                    select(RepairTaxonomy)
+                    .where(RepairTaxonomy.active.is_(True))
+                    .order_by(RepairTaxonomy.scope_type, RepairTaxonomy.scope_key)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        entries = list(
+            (
+                await self._session.execute(
+                    select(CatalogPriceEntry)
+                    .options(
+                        selectinload(CatalogPriceEntry.taxonomy),
+                        selectinload(CatalogPriceEntry.vehicle_catalog),
+                    )
+                    .where(CatalogPriceEntry.active.is_(True))
+                    .order_by(CatalogPriceEntry.entry_key)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return vehicles, taxonomy, entries

@@ -15,7 +15,7 @@ from app.workflow.policy_facts import ClaimPolicyFactsLoader, PolicyFacts
 from app.workflow.schemas import ClaimWorkflowInput
 from app.workflow.service import _build_assessment_summary
 
-_BASE_URL = "https://openai.generative.engine.capgemini.com/v1"
+_BASE_URL = "https://example.invalid/v1"
 _MODEL = "claude-sonnet-5"
 
 

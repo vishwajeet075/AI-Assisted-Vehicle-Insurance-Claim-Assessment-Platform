@@ -1,191 +1,79 @@
-# High-Level Design
+# High-Level Design (HLD) — Claimwise Vehicle Insurance Claim Assessment Platform
 
-## 1. Scope
+## 1. Purpose & Architectural Philosophy
 
-This document defines the application boundary and the main runtime components for the educational project. It assumes mock business data and does not model production insurance integrations.
+Claimwise automates end-to-end motor own-damage insurance claim assessment using bounded GenAI specialists coordinated by a deterministic **LangGraph** state machine (`demo-v2`, State Schema `v5`). The central design invariant is **separation of interpretation from authority**:
 
-## 2. System context
+- **LLMs / VLMs interpret unstructured inputs** (incident text, policy PDFs, crash photos, garage estimate line items, behavioral narratives, ReAct investigation synthesis, and Case Copilot Q&A).
+- **Deterministic domain rules hold decision authority** over insurer registry verification, evidence provenance reconciliation, market price benchmarking, fraud risk floors, approval blocking gates, human-in-the-loop (HITL) transitions, and IMT-23 settlement math.
 
-<!-- mermaid-checked: no \n, no em-dash/en-dash, no {} in labels, subgraphs are id["label"], arrows are -->|"label"|, all subgraphs closed by end, ids unique -->
-```mermaid
-flowchart LR
-    subgraph WebClients["Web clients"]
-        hCustomer["Customer portal"]
-        hDashboard["Admin dashboard"]
-    end
-    subgraph ApiLayer["API layer"]
-        hApi["FastAPI application"]
-        hAuth["JWT and role checks"]
-        hClaim["Claim, evidence, and review APIs"]
-    end
-    subgraph WorkflowLayer["Workflow layer"]
-        hWorker["Workflow execution service"]
-        hGraph["LangGraph graph"]
-        hModel["Model adapters"]
-        hDomain["Deterministic domain services"]
-    end
-    subgraph DataLayer["Data and telemetry"]
-        hMySql[("MySQL")]
-        hEvidence[("Local evidence storage")]
-        hCheck[("Graph checkpointer")]
-        hAudit[("Agent execution audit")]
-    end
+![End-to-End Platform Architecture](./architecture-diagram.png)
 
-    hCustomer -->|"HTTPS"| hApi
-    hDashboard -->|"HTTPS"| hApi
-    hApi -->|"authenticate and authorize"| hAuth
-    hAuth --> hClaim
-    hClaim -->|"create run and execute"| hWorker
-    hClaim -->|"resume paused run"| hWorker
-    hWorker --> hGraph
-    hGraph -->|"invoke configured provider"| hModel
-    hGraph -->|"read and calculate"| hDomain
-    hClaim -->|"claims and mock records"| hMySql
-    hDomain -->|"policy, history, repair references"| hMySql
-    hClaim -->|"upload and retrieve by reference"| hEvidence
-    hGraph -->|"checkpoint by thread id"| hCheck
-    hGraph -->|"record node outcomes"| hAudit
+---
 
-    classDef client fill:#DBEAFE,stroke:#2563EB,color:#0F172A
-    classDef orchestration fill:#EDE9FE,stroke:#7C3AED,color:#0F172A
-    classDef deterministic fill:#CCFBF1,stroke:#0F766E,color:#0F172A
-    classDef review fill:#FEF3C7,stroke:#D97706,color:#0F172A
-    classDef storage fill:#E2E8F0,stroke:#475569,color:#0F172A
-    class hCustomer,hDashboard,hApi,hAuth,hClaim client
-    class hWorker,hGraph,hModel orchestration
-    class hDomain deterministic
-    class hMySql,hEvidence,hCheck,hAudit storage
-```
+## 2. System Boundaries & Components
 
-### Color key
-
-| Color | Meaning |
-|---|---|
-| Blue | User-facing web applications and API |
-| Violet | LangGraph orchestration and model integration |
-| Teal | Deterministic business/demo logic |
-| Amber | Human review and workflow pauses |
-| Slate | Persistence, files, and observability |
-
-The flowchart includes fills and borders for the groups above; use this key when adding nodes or expanding the diagram.
-
-## 3. Logical components
-
-| Component | Responsibility | Owns / does not own |
+| Component | Port / Runtime | Responsibilities |
 |---|---|---|
-| Customer portal | Claim creation, evidence upload, progress and result view | Owns presentation state; does not decide coverage or fraud |
-| Staff dashboard | Actionable and handled queues, run details, and review actions | Owns reviewer interaction; all decisions are submitted to the API |
-| FastAPI API | Authentication, request validation, claim/run lifecycle, status and review endpoints | Owns transport and application use cases; does not host prompt logic |
-| Claim intake module | Creates claim and evidence records; validates file metadata; starts a workflow run | Owns initial claim lifecycle |
-| Workflow execution service | Starts/resumes graph runs in the API process | Owns application workflow-run metadata and invokes LangGraph |
-| LangGraph orchestrator | Manages state, fan-out/fan-in, transitions, interrupt, and checkpointing | Owns control flow; delegates bounded tasks to nodes |
-| Agent/model adapters | Invoke model provider APIs and parse structured outputs | Own model transport and output validation; cannot directly update claim tables |
-| Deterministic services | Policy fixture lookup, history retrieval, cost comparison, risk arithmetic, settlement arithmetic | Own repeatable demo rules and results |
-| Repositories | Encapsulate MySQL reads and writes | Own persistence access; provide typed application data |
-| Evidence storage | Stores uploaded policy PDFs, images, and claim documents on the configured local filesystem | Owns bytes; MySQL stores metadata and opaque object keys |
-| Execution audit | Records per-node execution status and metadata in MySQL; optional terminal trace events use best-effort redaction | Supports operational review; it is not a LangSmith integration or source of business state |
+| **Angular Frontend** | `:4200` (Angular 20, Material, Tailwind) | Role-isolated Customer Portal (`/policies`, `/claims`, `/claims/new`, `/claims/:id`) and Staff Portal (`/review-queue`, `/claims/:id`, `/analytics`), reactive pipeline telemetry stepper, live in-app camera capture, and interactive Case Copilot UI. |
+| **Core FastAPI Backend** | `:8000` (Python 3.12, Uvicorn) | JWT authentication & RBAC, Policy PDF extraction, multipart evidence upload & safety checks, EXIF/PDF/C2PA/dHash forensics, LangGraph execution service with MySQL checkpointing, IMT Tariff RAG, Settlement Advice PDF generation, and Analytics API. |
+| **Insurer Verification Gateway** | `:8010` (FastAPI + SQLite Registry) | External insurer microservice (`Claimwise Motor Assurance Ltd.` & `Apex Shield General Insurance`) exposing `/api/v1/policies/verify`, `/api/v1/policies/claim-clearance`, `/api/v1/policies/issue`, and `/api/v1/policies/{policy_number}/cancel`. |
+| **MySQL 8.0 Database** | InnoDB + LangGraph Checkpointer | Stores domain entities, `AgentExecutionLog` telemetry, structured extractions/validations, fraud assessments, settlements, `ClaimReview` audit trail, timeline milestones, and `RepairCostCatalog` v3 tables. |
+| **Evidence Object Store** | Local filesystem store | Stores uploaded Policy PDFs, crash photographs, and garage repair estimates keyed by SHA-256 and UUID object keys. |
+| **OpenAI-Compatible LLM Gateway** | HTTPS API + Optional Tavily | Hosts `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `qwen.qwen3-vl-235b-a22b`, and `claude-sonnet-5` behind strict Pydantic schema validation and timeouts. |
 
-## 4. Suggested backend package boundaries
+---
 
-```text
-backend/
-  app/
-    api/                 # FastAPI routers and response DTOs
-    auth/                # Password hashing, JWT parsing, and RBAC
-    claims/              # Claim lifecycle and persistence services
-    db/                  # SQLAlchemy models, migrations support, seed data
-    evidence/            # Local evidence storage adapter
-    repositories/        # MySQL repository classes
-    workflow/
-      graph.py           # StateGraph nodes, edges, interrupts, and routing
-      state.py           # Typed ClaimState and result types
-      openai_*.py        # Provider-backed specialist adapters
-      repair_costs.py    # Catalog loading and validation
-      repair_knowledge_base.py # Deterministic garage-line pricing
-      parts.py           # Canonical part taxonomy
-      tracing.py         # Sanitized terminal trace events
-    tests/
-```
+## 3. Actors, Roles & Privacy Boundary
 
-Keep graph construction separate from node implementation. This lets tests invoke a node directly and lets graph tests use fake node dependencies.
+| Role | Access Scope | Strictly Withheld |
+|---|---|---|
+| **Customer (`customer`)** | Manage own multi-vehicle policies, draft/submit/resubmit claims, live-camera or gallery evidence upload, view plain-language milestones, view payout summary & download Settlement Advice PDF. | Risk scores, anomaly indicators, fraud floor triggers, dHash matches, EXIF tamper warnings, investigator briefs, internal officer comments, Case Copilot. |
+| **Claims Officer (`claims_officer`)** | View 4-bucket Review Queue (`Actionable`, `Auto-approved`, `Handled`, `All`), inspect Officer Decision Brief & approval gates, request evidence, adjust override basis, approve/reject eligible claims, refer to fraud, use Case Copilot, view `/analytics`. | Adjudicating claims actively locked in `fraud_investigation` until cleared. |
+| **Fraud Investigator (`fraud_investigator`)** | Review `fraud_investigation` queue, inspect ReAct investigator tool trace, cross-account/dHash matches & EXIF forensics, decide `not_fraud` (unlocks `fraud_cleared_review`) or `fraud_confirmed`. | Direct customer-side claim editing. |
+| **Admin (`admin`)** | Full staff queue, investigation adjudication, and AI & Ops Analytics oversight. | N/A |
 
-## 5. Main interfaces
+---
 
-| Interaction | Baseline behavior |
-|---|---|
-| Create claim | Validate request; persist claim; return claim ID |
-| Upload evidence | Validate image/document signatures and size, store bytes outside MySQL, and persist evidence metadata |
-| Retrieve or remove evidence | Authorize by claim ownership; return content by evidence ID or remove it only while the claim is a draft |
-| Submit claim | Mark processing, create workflow run and stable `thread_id`, execute the graph, and return the latest assessment |
-| Get claim status | Return claim lifecycle and latest workflow status; do not expose raw internal prompts |
-| Get customer assessment | Return customer-safe journey milestones, evidence-request instructions, and the recommended settlement breakdown; omit fraud indicators, internal route reasons, and staff comments |
-| Get staff assessment | Return node outcomes, route reason, score features, staff review history, and settlement calculation for authorized demo review |
-| List staff queue | Filter claims by `actionable`, `handled`, or `all`; handled work is scoped to the current reviewer, while administrators can browse all claims |
-| Submit review | Persist reviewer choice and reason; resume the paused graph using the existing `thread_id` |
+## 4. End-to-End Customer & Lifecycle Flow
 
-The customer journey is backed by durable claim timeline events rather than inferred from the latest status alone. Status refresh is periodic while a claim is being processed or reviewed. A settlement response is a recommendation only; it does not mean that a payment was made.
+![Customer Claim Journey & Provenance-Gated Experience](./customer-workflow.png)
 
-Detailed endpoint schemas belong in a later API contract document; this HLD establishes only the component boundary.
+1. **Insurer-Verified Multi-Vehicle Onboarding:** Policyholders upload a PDF policy; the backend extracts structured terms (`gemini-2.5-flash-lite`) and validates policy status, coverage window, registration, and policyholder identity against the Insurer Verification Gateway (`:8010`). Expired or cancelled policies remain readable for history but cannot open new claims. Additional vehicles can be added anytime on `/policies`.
+2. **Claim Creation & Camera Provenance Gate:** Customers select an insured vehicle, enter a non-future incident date and narrative, attach crash photos via **Live In-App Camera Capture** or gallery upload, and attach a Garage Estimate PDF (optional reported amount). Only live-camera or hardware-authenticated EXIF captures qualify for clean straight-through auto-approval.
+3. **Async Reactive Assessment Execution (`202 Accepted`):** Submitting with `?async_mode=true` moves the claim to `processing`, returns `202 Accepted` immediately, and runs the LangGraph workflow in the background while `/claims/:id` polls `/assessment/progress` for live node telemetry. Any partial step failure can be re-executed by staff via `/assessment/retry`.
+4. **Action Loop & Resubmission:** If staff choose `request_more_evidence`, the claim shifts to `needs_input` (**Action Required**) with customer-safe instructions; uploading refreshed files and clicking **Resubmit** runs a new assessment cycle while preserving timeline audit continuity.
+5. **Final Resolution & Settlement Advice:** Claims conclude as `approved`, `rejected`, or `fraud_confirmed`, with approved claims surfacing itemized payout breakdowns and a branded **Settlement Advice PDF**.
 
-## 6. Runtime and data flow
+---
 
-1. The portal submits claim data and files through the API.
-2. The API stores claim metadata in MySQL and evidence bytes in evidence storage.
-3. Submission creates a workflow run and invokes LangGraph using `thread_id` in the API process.
-4. Intake normalizes claim input.
-5. Independent analysis nodes run concurrently and write to separate state fields.
-6. Deterministic nodes combine results, calculate educational risk signals, and route.
-7. A review route interrupts and checkpoints the graph. The dashboard submits a review decision; the API resumes it in process.
-8. The workflow service persists run results, review decisions, timeline milestones, and per-node execution records after graph invocation or resume.
-9. The API serves customer-safe status and results; internal route reasons and fraud details remain staff-only. Optional terminal tracing is disabled by default and redacts data on a best-effort basis.
+## 5. LangGraph Orchestration & Governance Design
 
-## 7. Deployment shape
+![Complete LangGraph Claim Assessment & Governance Workflow](./langgraph-workflow.png)
 
-### Local development
+1. **Pre-Flight Gate (`validate_submission` -> `dispatch_parallel`):** Validates active policy status and presence of both image and garage-estimate evidence; incomplete submissions bypass parallel AI directly to `human_review`.
+2. **Concurrent Specialist Fan-Out:**
+   - `claim_intake` (`gemini-2.5-flash`) parses accident type, claimed impact zones, and flood/fire risk, feeding into `damage_assessment` (`qwen.qwen3-vl-235b-a22b`) for part detection, severity, license plate OCR, vehicle class, and `photo_authenticity`.
+   - `policy_verification` (`claude-sonnet-5` + Insurer Gateway API) checks real-time coverage eligibility, add-ons, IDV, and insurer clearance flags (total-loss history, cancellation).
+   - `estimate_extraction` (`gemini-2.5-flash`) extracts structured repair lines, garage name, estimate date, document incident date, and document vehicle, automatically running a second **reflection pass** if line items diverge from reported total.
+   - `claim_history` queries prior customer/vehicle filings, cross-account claims on the same plate, 180-day repeat part claims, SHA-256 exact duplicates, 64-bit `dHash` perceptual image similarities, and stored EXIF/C2PA/PDF forensics.
+3. **Pricing Benchmark, Reconciliation & IMT RAG (`market_repair_estimation` -> `estimate_validation`):**
+   - Matches scopes against MySQL `RepairCostCatalog` (`repair-kb-2026-12-v3`, covering Tata Nexon, Maruti Suzuki Baleno, and Hyundai i20, with optional Tavily web-pricing enrichment for uncovered lines).
+   - Computes range alignment and exact `midpoint_deviation_pct`, validates GST ≤ 28%, flags Constructive Total Loss (`>= 75%` IDV), checks `verify_garage_provenance` (`GAR-...`), retrieves top-4 grounded clauses across an 18-clause IMT & endorsement corpus via **Hybrid Dense-Vector + BM25 + Rule-Boosted RRF RAG** (`policy_rag`), and runs `_reconcile_evidence_consistency` so metadata/dHash/identity conflicts always override photorealistic pixels.
+4. **Prompt-Injection Defense, Calibrated Scoring & Approval Blocking Gates (`fraud_analysis` -> `fraud_scoring`):**
+   - Untrusted text inputs are sandboxed inside `<untrusted_data>` XML delimiters (`prompt_safety.py`) with adversarial prompt-injection scanning (`prompt_injection_attempt`). Structured outputs in `fraud_analysis` and `claim_investigator` use automatic JSON schema self-repair turns on malformed responses.
+   - Combines `claude-sonnet-5` anomaly analysis with deterministic feature weighting (`base_score`), corroborated `risk_floor` (`45–98`, including high floor escalation on prompt-injection detection), and `_compute_approval_eligibility` (`eligible`, `review_required`, or `blocked`).
+5. **Conditional ReAct Investigator & Routing (`claim_investigator` -> `route_claim`):**
+   - Invokes a bounded multi-step ReAct `claim_investigator` (`claude-sonnet-5` + 5 investigation tools + IMT RAG) whenever risk score ≥ 30, CTL risk triggers, cross-account/duplicate evidence appears, policy exclusions fire, or forensics detect tampering.
+   - `route_claim` permits `auto_approve` **only** when eligible, score < 30, 100% catalog coverage, verified live/hardware photo provenance, and zero approval blockers. All other cases pause at `human_review` via LangGraph `interrupt()`.
+6. **HITL Governance & Policy-Aware Settlement (`apply_review_decision` -> `settlement_calculation`):**
+   - Blocks officer `approve` calls if `approval_eligibility == "blocked"` unless cleared via `fraud_investigation -> not_fraud -> fraud_cleared_review`.
+   - Applies optional officer override, or else computes **IMT-23** material depreciation on plastic/rubber/nylon/electrical parts (waived when `zero_depreciation=True`) and deducts excluded consumables unless Consumables/Zero-Dep cover is active, capping at `coverage_limit` minus `deductible`.
 
-- Angular development server.
-- FastAPI API container.
-- No separate queue or worker process in the current implementation.
-- MySQL with seed fixtures.
-- Local evidence directory, defaulting to `backend/data/evidence`.
-- MySQL-backed LangGraph checkpointer; graph unit tests use `MemorySaver`.
-- Optional local terminal tracing with best-effort redaction; no LangSmith integration is currently configured.
+---
 
-### Portfolio container deployment
+## 6. Decision Support, Copilot & Operations Observability
 
-- Angular static assets served separately or through a small web container.
-- FastAPI API runs graph execution in process. Separate worker containers are optional future deployment work.
-- Managed MySQL-compatible database and durable evidence storage.
-- A shared durable LangGraph checkpointer and queue adapter selected and tested before deployment.
-- Secrets are injected at runtime; they are not committed in Compose files or source control.
-
-Do not treat an ephemeral container filesystem or in-memory queue/checkpointer as durable across restarts or replicas.
-
-## 8. Key design choices
-
-- **Modular monolith first:** Separate code and runtime responsibilities without splitting every module into a network service.
-- **In-process workflow execution:** Claim submission currently awaits graph execution in the FastAPI process. Move long-running model work to a durable worker/queue before production traffic.
-- **Separate graph checkpoint from domain schema:** Graph resume data and application records have different lifecycles and access patterns.
-- **Provider adapters:** Keep provider SDK details outside graph routing and scoring logic.
-- **Pure deterministic rules:** Scoring and settlement should be independently unit-testable.
-- **No raw files in state or traces:** State carries IDs, extracted structured facts, and storage references.
-- **Local evidence adapter:** Files default to `backend/data/evidence`; configure `APP_EVIDENCE_STORAGE_PATH` for a mounted directory. The local adapter is not malware scanning or full file decoding.
-
-## 9. Operational failure boundaries
-
-| Failure | Expected system behavior |
-|---|---|
-| API validation error | Return a typed client error before graph execution |
-| Graph execution unavailable | Return or persist a failed/review-required run outcome; do not claim a successful assessment |
-| Model timeout, rate limit, or invalid structure | No general graph retry; record required-node failure and route to review. Only the documented truncated intake/optional summary responses get a larger-output retry |
-| MySQL unavailable | Fail the affected node/run visibly; do not invent policy/history values |
-| Checkpointer unavailable | Fail the affected workflow operation; do not claim that a review pause was saved |
-| Optional terminal trace disabled | Continue workflow without terminal trace output; persisted execution-audit rows remain separate |
-
-## 10. Remaining work before production deployment
-
-1. Add a durable queue and worker for model-backed graph runs.
-2. Deploy evidence files to durable object storage with malware scanning, retention, and access controls.
-3. Validate provider privacy terms and data-handling settings before submitting any real policy or claim documents.
-4. Add LangSmith only if desired, with explicit redaction and trace-retention controls; it is not part of the current application.
-5. Test MySQL/checkpointer durability, backups, concurrency, and supported-version constraints for the target deployment.
+- **Interactive Case Copilot (`/claims/{id}/copilot`):** Staff-only assistant with full `ClaimState` + DB extraction reconstruction and 6 read-only tools (`inspect_policy_and_exclusions`, `inspect_evidence_integrity`, `inspect_estimate_line_outliers`, `lookup_catalog_part_benchmark`, `lookup_policy_wording_clauses`, `calculate_provisional_settlement`). Hard-instructed never to authorize bypassed payouts.
+- **AI & Ops Analytics Dashboard (`/analytics`):** Aggregates straight-through processing (STP) rate, claimed vs saved exposure, risk-tier mix, catalog match coverage, ReAct invocation rate, top active fraud/forensic triggers, and per-node P95 latency directly from `AgentExecutionLog`.
+- **Golden GenAI Evaluation Harness (`backend/evals/run_eval.py`):** Offline regression suite of 8 golden scenarios continuously verifying routing accuracy, approval-blocking gates, adversarial prompt-injection escalation, RAG clause retrieval, and IMT-23 settlement math.

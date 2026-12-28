@@ -1,12 +1,12 @@
 import { Component, OnInit, inject } from '@angular/core';
 import { DatePipe } from '@angular/common';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatProgressSpinnerModule } from '@angular/material/progress-spinner';
-import { forkJoin } from 'rxjs';
+import { catchError, forkJoin, of } from 'rxjs';
 import { ClaimApiService } from '../../core/claim-api.service';
 import { apiErrorMessage } from '../../core/api-error';
-import { Claim, ClaimStatus } from '../../core/models';
+import { Claim, ClaimStatus, Policy } from '../../core/models';
 
 type ClaimFilter = 'all' | ClaimStatus;
 
@@ -18,9 +18,12 @@ type ClaimFilter = 'all' | ClaimStatus;
 })
 export class ClaimsListComponent implements OnInit {
   private readonly api = inject(ClaimApiService);
+  private readonly route = inject(ActivatedRoute);
 
   readonly pageSize = 10;
   claims: Claim[] = [];
+  policies: Policy[] = [];
+  selectedPolicyNumber = '';
   total = 0;
   draftCount = 0;
   submittedCount = 0;
@@ -30,16 +33,29 @@ export class ClaimsListComponent implements OnInit {
   errorMessage = '';
 
   ngOnInit(): void {
+    const requestedPolicy = this.route.snapshot.queryParamMap.get('policy')?.trim().toUpperCase();
+    if (requestedPolicy) {
+      this.selectedPolicyNumber = requestedPolicy;
+    }
+    if (typeof this.api.listPolicies === 'function') {
+      this.api
+        .listPolicies()
+        .pipe(catchError(() => of([] as Policy[])))
+        .subscribe((policies) => {
+          this.policies = policies;
+        });
+    }
     this.refresh();
   }
 
   refresh(): void {
     this.loading = true;
     this.errorMessage = '';
+    const policyFilter = this.selectedPolicyNumber || undefined;
     forkJoin({
-      page: this.api.listClaims(this.offset, this.pageSize, this.statusFilter),
-      drafts: this.api.listClaims(0, 1, 'draft'),
-      submitted: this.api.listClaims(0, 1, 'submitted')
+      page: this.api.listClaims(this.offset, this.pageSize, this.statusFilter, policyFilter),
+      drafts: this.api.listClaims(0, 1, 'draft', policyFilter),
+      submitted: this.api.listClaims(0, 1, 'submitted', policyFilter)
     }).subscribe({
       next: ({ page, drafts, submitted }) => {
         this.claims = page.items;
@@ -59,6 +75,16 @@ export class ClaimsListComponent implements OnInit {
     this.filter = filter;
     this.offset = 0;
     this.refresh();
+  }
+
+  setPolicyFilter(event: Event): void {
+    this.selectedPolicyNumber = (event.target as HTMLSelectElement).value;
+    this.offset = 0;
+    this.refresh();
+  }
+
+  shortClaimNumber(claimNumber: string): string {
+    return claimNumber.length <= 14 ? claimNumber : claimNumber.slice(0, 12) + '…';
   }
 
   previousPage(): void {

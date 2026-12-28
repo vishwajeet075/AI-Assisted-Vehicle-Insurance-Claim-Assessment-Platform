@@ -456,6 +456,8 @@ class ClaimImage(Base):
     object_key: Mapped[str] = mapped_column(String(512), unique=True, nullable=False)
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    perceptual_hash: Mapped[str | None] = mapped_column(String(16), nullable=True)
+    forensics_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     quality_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
@@ -481,6 +483,7 @@ class ClaimDocument(Base):
     document_type: Mapped[str] = mapped_column(String(40), nullable=False)
     mime_type: Mapped[str] = mapped_column(String(100), nullable=False)
     sha256: Mapped[str] = mapped_column(String(64), nullable=False)
+    forensics_metadata: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     size_bytes: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     parse_status: Mapped[str] = mapped_column(String(32), nullable=False, default="pending")
     created_at: Mapped[datetime] = mapped_column(
@@ -575,3 +578,110 @@ class RepairPriceReference(Base):
         server_default=func.current_timestamp(),
         onupdate=func.current_timestamp(),
     )
+
+
+class VehicleCatalog(Base):
+    __tablename__ = "vehicle_catalog"
+    __table_args__ = (
+        UniqueConstraint(
+            "make",
+            "model",
+            "year_from",
+            "year_to",
+            name="uq_vehicle_catalog_range",
+        ),
+        Index("ix_vehicle_catalog_lookup", "active", "make", "model"),
+        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    make: Mapped[str] = mapped_column(String(80), nullable=False)
+    model: Mapped[str] = mapped_column(String(80), nullable=False)
+    year_from: Mapped[int] = mapped_column(Integer, nullable=False)
+    year_to: Mapped[int] = mapped_column(Integer, nullable=False)
+    vehicle_class: Mapped[str] = mapped_column(String(32), nullable=False)
+    segment: Mapped[str] = mapped_column(String(32), nullable=False, default="mass")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )
+
+
+class RepairTaxonomy(Base):
+    __tablename__ = "repair_taxonomy"
+    __table_args__ = (
+        Index("ix_repair_taxonomy_scope", "active", "scope_type", "scope_key"),
+        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    scope_type: Mapped[str] = mapped_column(String(16), nullable=False)
+    scope_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False)
+    display_name: Mapped[str] = mapped_column(String(120), nullable=False)
+    material_type: Mapped[str] = mapped_column(String(32), nullable=False)
+    default_depreciation_pct: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False, default=Decimal("0.00")
+    )
+    is_consumable: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    synonyms_json: Mapped[list[str]] = mapped_column(JSON, nullable=False, default=list)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )
+
+
+class CatalogPriceEntry(Base):
+    __tablename__ = "catalog_price_entries"
+    __table_args__ = (
+        Index(
+            "ix_catalog_price_entries_lookup",
+            "active",
+            "taxonomy_id",
+            "vehicle_catalog_id",
+            "vehicle_class",
+        ),
+        {"mysql_engine": "InnoDB", "mysql_charset": "utf8mb4"},
+    )
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    entry_key: Mapped[str] = mapped_column(String(240), unique=True, nullable=False)
+    taxonomy_id: Mapped[int] = mapped_column(
+        ForeignKey("repair_taxonomy.id", ondelete="RESTRICT"), nullable=False
+    )
+    vehicle_catalog_id: Mapped[int | None] = mapped_column(
+        ForeignKey("vehicle_catalog.id", ondelete="RESTRICT"), nullable=True
+    )
+    vehicle_class: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    variant_scope: Mapped[str] = mapped_column(String(32), nullable=False, default="all")
+    price_basis: Mapped[str] = mapped_column(String(16), nullable=False)
+    minimum_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    maximum_amount: Mapped[Decimal] = mapped_column(Numeric(12, 2), nullable=False)
+    currency: Mapped[str] = mapped_column(String(3), nullable=False, default="INR")
+    region: Mapped[str] = mapped_column(String(8), nullable=False, default="IN")
+    unit: Mapped[str] = mapped_column(String(24), nullable=False)
+    gst_rate_pct: Mapped[Decimal] = mapped_column(
+        Numeric(5, 2), nullable=False, default=Decimal("18.00")
+    )
+    source_title: Mapped[str] = mapped_column(String(240), nullable=False)
+    source_url: Mapped[str | None] = mapped_column(String(1000))
+    source_observed_at: Mapped[date | None] = mapped_column(Date)
+    reference_origin: Mapped[str] = mapped_column(
+        String(24), nullable=False, default="public_source", server_default="public_source"
+    )
+    catalog_version: Mapped[str] = mapped_column(String(32), nullable=False)
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True),
+        nullable=False,
+        server_default=func.current_timestamp(),
+        onupdate=func.current_timestamp(),
+    )
+
+    taxonomy: Mapped[RepairTaxonomy] = relationship()
+    vehicle_catalog: Mapped[VehicleCatalog | None] = relationship()

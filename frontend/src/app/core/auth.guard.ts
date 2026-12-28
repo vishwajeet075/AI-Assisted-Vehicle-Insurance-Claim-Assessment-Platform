@@ -17,6 +17,16 @@ export const authGuard: CanActivateFn = () => {
   );
 };
 
+function defaultHomeRoute(role: string): string {
+  if (role === 'customer') {
+    return '/claims';
+  }
+  if (role === 'admin') {
+    return '/analytics';
+  }
+  return '/review-queue';
+}
+
 export const customerGuard: CanActivateFn = () => {
   const auth = inject(AuthService);
   const router = inject(Router);
@@ -27,7 +37,7 @@ export const customerGuard: CanActivateFn = () => {
 
   return auth.restoreSession().pipe(
     map((profile) =>
-      profile.role === 'customer' ? true : router.parseUrl('/review-queue')
+      profile.role === 'customer' ? true : router.parseUrl(defaultHomeRoute(profile.role))
     ),
     catchError(() => of(router.parseUrl('/login')))
   );
@@ -58,9 +68,7 @@ export const guestGuard: CanActivateFn = () => {
   }
 
   return auth.restoreSession().pipe(
-    map((profile) =>
-      router.parseUrl(profile.role === 'customer' ? '/claims' : '/review-queue')
-    ),
+    map((profile) => router.parseUrl(defaultHomeRoute(profile.role))),
     catchError(() => of(true))
   );
 };

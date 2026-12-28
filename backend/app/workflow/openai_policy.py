@@ -17,14 +17,16 @@ PolicyFactsLoader = Callable[[ClaimState], Awaitable[PolicyFacts]]
 
 _SYSTEM_INSTRUCTION = """
 Explain the supplied policy facts concisely for a vehicle insurance claim review.
-Describe customer-confirmed facts neutrally as customer-confirmed policy details;
-do not describe them as insurer-verified and do not mention demo or test mode.
-Do not invent coverage, endorsements, exclusions, or conditions. Do not decide
-policy eligibility, claim acceptance, fault, fraud, or payout; deterministic
-application rules perform eligibility checks. Return only a JSON object with one
-field, coverage_summary, containing a concise factual explanation (under 500
-characters, 2-3 sentences) grounded only in the supplied policy details, with
-no Markdown fences. If a fact is missing, say it is unavailable.
+If verification_status is independently_verified, describe the policy as
+verified with the issuing insurer; if customer_confirmed, describe it neutrally
+as customer-confirmed policy details without claiming insurer verification. Do
+not mention demo or test mode. Do not invent coverage, endorsements, exclusions,
+or conditions. Do not decide policy eligibility, claim acceptance, fault, fraud,
+or payout; deterministic application rules perform eligibility checks. Return
+only a JSON object with one field, coverage_summary, containing a concise factual
+explanation (under 500 characters, 2-3 sentences) grounded only in the supplied
+policy details, with no Markdown fences. If a fact is missing, say it is
+unavailable.
 """.strip()
 
 
@@ -95,6 +97,14 @@ class OpenAICompatiblePolicyInterpretationAgent:
             "coverage_summary": coverage_summary,
             "summary_status": "fallback" if summary_error else "succeeded",
         }
+        if facts.insured_declared_value is not None:
+            result["insured_declared_value"] = float(facts.insured_declared_value)
+        if facts.add_ons:
+            result["add_ons"] = list(facts.add_ons)
+        if facts.insurer_flags:
+            result["insurer_clearance_flags"] = list(facts.insurer_flags)
+        if facts.insurer_reference_id:
+            result["insurer_reference_id"] = facts.insurer_reference_id
         if summary_error is not None:
             result["summary_warning"] = (
                 "AI policy explanation unavailable; this summary uses stored policy facts."

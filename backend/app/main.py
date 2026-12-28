@@ -1,9 +1,11 @@
+import asyncio
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+from app.api.analytics import router as analytics_router
 from app.api.auth import router as auth_router
 from app.api.claims import router as claims_router
 from app.api.evidence import router as evidence_router
@@ -14,6 +16,7 @@ from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import dispose_database_engine, get_session_factory
 from app.evidence.storage import LocalEvidenceStorage
+from app.integrations.insurers import HttpInsurerPolicyVerifier
 from app.workflow.agents import MockClaimAgents
 from app.workflow.checkpointer import open_mysql_checkpointer
 from app.workflow.claim_history import DatabaseClaimHistoryAgent
@@ -21,6 +24,7 @@ from app.workflow.evidence_documents import ClaimEvidenceDocumentLoader
 from app.workflow.evidence_images import ClaimEvidenceImageLoader
 from app.workflow.execution_audit import AgentExecutionAuditWriter
 from app.workflow.graph import build_claim_graph
+from app.workflow.market_repair_estimator import OpenAICompatibleMarketRepairEstimator
 from app.workflow.openai_damage import OpenAICompatibleDamageAssessmentAgent
 from app.workflow.openai_estimate_extraction import (
     OpenAICompatibleEstimateExtractionAgent,
@@ -30,6 +34,7 @@ from app.workflow.openai_estimate_validation import (
 )
 from app.workflow.openai_fraud import OpenAICompatibleFraudAnalysisAgent
 from app.workflow.openai_intake import OpenAICompatibleClaimIntakeAgent
+from app.workflow.openai_investigator import OpenAICompatibleInvestigatorAgent
 from app.workflow.openai_policy import OpenAICompatiblePolicyInterpretationAgent
 from app.workflow.policy_facts import ClaimPolicyFactsLoader
 from app.workflow.repair_costs import RepairCostCatalogLoader
@@ -41,6 +46,23 @@ def create_app(
 ) -> FastAPI:
     settings = get_settings()
     configure_logging(settings)
+    owns_verifier = False
+    effective_verifier: PolicyOwnershipVerifier | None = policy_ownership_verifier
+    if effective_verifier is None and settings.insurer_api_base_url:
+        effective_verifier = HttpInsurerPolicyVerifier(
+            base_url=settings.insurer_api_base_url,
+            api_key=(
+                settings.insurer_api_key.get_secret_value()
+                if settings.insurer_api_key is not None
+                else None
+            ),
+        )
+        owns_verifier = True
+    allow_demo_confirmation = (
+        settings.environment == "local"
+        and not settings.strict_policy_verification
+        and effective_verifier is None
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -75,9 +97,8 @@ def create_app(
                     model=settings.policy_interpretation_model,
                     policy_loader=ClaimPolicyFactsLoader(
                         session_factory,
-                        allow_customer_confirmed_policy_demo=(
-                            settings.environment == "local"
-                        ),
+                        allow_customer_confirmed_policy_demo=allow_demo_confirmation,
+                        insurer_verifier=effective_verifier,
                     ).load,
                     trace_enabled=settings.agent_trace_enabled,
                 ),
@@ -92,6 +113,17 @@ def create_app(
                     part_catalog_loader=repair_cost_loader.load,
                     trace_enabled=settings.agent_trace_enabled,
                 ),
+                market_repair_estimator_adapter=(
+                    OpenAICompatibleMarketRepairEstimator(
+                        api_key=settings.llm_api_key,
+                        tavily_api_key=settings.tavily_api_key,
+                        base_url=settings.llm_base_url,
+                        model=settings.market_estimation_model,
+                        trace_enabled=settings.agent_trace_enabled,
+                    )
+                    if settings.tavily_api_key is not None and settings.llm_api_key is not None
+                    else None
+                ),
                 claim_history_adapter=DatabaseClaimHistoryAgent(session_factory),
                 estimate_validation_adapter=OpenAICompatibleEstimateValidationAgent(
                     api_key=settings.llm_api_key,
@@ -103,6 +135,13 @@ def create_app(
                     api_key=settings.llm_api_key,
                     base_url=settings.llm_base_url,
                     model=settings.fraud_analysis_model,
+                    trace_enabled=settings.agent_trace_enabled,
+                ),
+                investigator_adapter=OpenAICompatibleInvestigatorAgent(
+                    api_key=settings.llm_api_key,
+                    base_url=settings.llm_base_url,
+                    model=settings.investigator_model,
+                    repair_cost_loader=repair_cost_loader.load,
                     trace_enabled=settings.agent_trace_enabled,
                 ),
             )
@@ -120,16 +159,22 @@ def create_app(
                     )
                     yield
             finally:
+                pending_tasks = list(getattr(application.state, "background_tasks", ()))
+                for task in pending_tasks:
+                    task.cancel()
+                if pending_tasks:
+                    await asyncio.gather(*pending_tasks, return_exceptions=True)
                 await agents.aclose()
         finally:
             application.state.claim_graph = None
+            if owns_verifier and hasattr(effective_verifier, "aclose"):
+                await effective_verifier.aclose()
             await dispose_database_engine()
 
     application = FastAPI(title=settings.app_name, lifespan=lifespan)
-    application.state.policy_ownership_verifier = policy_ownership_verifier
-    application.state.allow_customer_confirmed_policy_demo = (
-        settings.environment == "local"
-    )
+    application.state.background_tasks: set[asyncio.Task[None]] = set()
+    application.state.policy_ownership_verifier = effective_verifier
+    application.state.allow_customer_confirmed_policy_demo = allow_demo_confirmation
     application.add_middleware(
         CORSMiddleware,
         allow_origins=settings.cors_origins,
@@ -147,6 +192,7 @@ def create_app(
     application.include_router(claims_router)
     application.include_router(evidence_router)
     application.include_router(policies_router)
+    application.include_router(analytics_router)
     return application
 
 

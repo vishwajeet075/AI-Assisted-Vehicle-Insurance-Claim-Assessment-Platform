@@ -142,6 +142,7 @@ class ClaimService:
         *,
         user: User,
         status: ClaimStatus | None,
+        policy_number: str | None = None,
         limit: int,
         offset: int,
     ) -> tuple[list[Claim], int]:
@@ -149,6 +150,7 @@ class ClaimService:
         return await self._claims.list_claims(
             customer_id=customer_id,
             status=status.value if status else None,
+            policy_number=policy_number,
             limit=limit,
             offset=offset,
         )

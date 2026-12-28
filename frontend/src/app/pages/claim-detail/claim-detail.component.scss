@@ -724,6 +724,21 @@
   margin-top: 0.9rem;
 }
 
+.live-pipeline-card {
+  padding: 1.4rem 1.55rem;
+  border: 1px solid rgba(52, 211, 153, 0.35);
+  border-radius: 1.15rem;
+  background:
+    radial-gradient(circle at 88% 12%, rgba(52, 211, 153, 0.18), transparent 40%),
+    linear-gradient(135deg, #0d2724 0%, #143a34 60%, #0e2425 100%);
+  box-shadow: 0 18px 42px rgba(8, 28, 24, 0.24);
+}
+
+.upload-drop-active {
+  border-color: #1f5e4b !important;
+  background: #edf7f1 !important;
+}
+
 .page-loading {
   display: grid;
   min-height: 20rem;

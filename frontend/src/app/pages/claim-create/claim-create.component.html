@@ -5,14 +5,14 @@
 
 <section class="page-heading">
   <div class="heading-copy">
-    <span class="eyebrow">NEW CLAIM · 01 OF 02</span>
-    <h1>Let's get the details</h1>
-    <p>Choose the insured vehicle and tell us a little about the incident.</p>
+    <span class="eyebrow">NEW CLAIM · STEP 1 OF 2</span>
+    <h1>Report an incident</h1>
+    <p>Pick the insured vehicle, choose the incident date, and describe the damage.</p>
   </div>
   <div class="journey-progress" aria-label="Claim creation progress">
     <span class="journey-current"><span>1</span> Claim details</span>
     <span class="journey-divider" aria-hidden="true"></span>
-    <span><span>2</span> Add evidence</span>
+    <span><span>2</span> Upload evidence &amp; run AI</span>
   </div>
 </section>
 
@@ -24,7 +24,7 @@
   } @else if (!policies.length) {
     <div class="notice-banner" role="status">
       No active policy is linked to this account yet.
-      <a routerLink="/claims">Return to your claims</a>
+      <a routerLink="/policies">Add a vehicle policy</a>
     </div>
   } @else {
     <form [formGroup]="form" (ngSubmit)="submit()" novalidate>
@@ -33,26 +33,62 @@
           <span class="section-number">01</span>
           <div>
             <h2>Which vehicle was involved?</h2>
-            <p>Select the vehicle covered by your policy.</p>
+            <p>
+              Tap a vehicle card or select below, or
+              <a
+                class="font-semibold text-[#1f5e4b] underline"
+                routerLink="/policies"
+                [queryParams]="{ returnTo: '/claims/new' }"
+              >add another vehicle policy</a>.
+            </p>
           </div>
         </div>
+
+        @if (policies.length > 1) {
+          <div class="mb-4 grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3" role="radiogroup" aria-label="Quick vehicle cards">
+            @for (policy of policies; track policy.id) {
+              <button
+                type="button"
+                class="flex flex-col items-start rounded-xl border p-3 text-left transition-all"
+                [class]="
+                  form.controls.policyNumber.value === policy.policy_number
+                    ? 'border-[#1f5e4b] bg-emerald-50/70 ring-2 ring-[#1f5e4b]/25'
+                    : 'border-slate-200 bg-white hover:border-emerald-300'
+                "
+                (click)="selectVehicle(policy.policy_number)"
+              >
+                <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                  {{ policy.vehicle_registration }} · {{ policy.status }}
+                </span>
+                <strong class="mt-0.5 text-sm font-bold text-[#152b26]">
+                  {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }}
+                </strong>
+                <small class="mt-1 text-[11px] text-slate-600">
+                  {{ policy.policy_number }} · Limit ₹{{ policy.coverage_limit | number: '1.0-0' }}
+                </small>
+              </button>
+            }
+          </div>
+        }
+
         <mat-form-field appearance="outline" class="full-width">
           <mat-label>Insured vehicle</mat-label>
           <mat-select formControlName="policyNumber">
             <mat-select-trigger>
               @if (selectedPolicy; as policy) {
-                {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
-                {{ policy.vehicle_registration }}
+                {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
+                {{ policy.vehicle_registration }} ({{ policy.policy_number }})
               }
             </mat-select-trigger>
             @for (policy of policies; track policy.id) {
               <mat-option [value]="policy.policy_number">
                 <span class="policy-option">
-                  <strong>{{ policy.vehicle_make }} {{ policy.vehicle_model }}</strong>
+                  <strong>{{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }}</strong>
                   <small>
                     {{ policy.vehicle_registration }} · {{ policy.policy_number }}
-                    @if (policy.status !== 'active') {
-                      · {{ policy.status }}
+                    · {{ policy.status }}
+                    @if (policy.open_claim_count) {
+                      · {{ policy.open_claim_count }} open
                     }
                   </small>
                 </span>
@@ -64,22 +100,39 @@
             <mat-error>Select an insured vehicle.</mat-error>
           }
         </mat-form-field>
+
         @if (selectedPolicy; as policy) {
           <div class="policy-detail-preview" aria-label="Selected policy coverage">
-            <p>
-              {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
-              {{ policy.coverage_type.replaceAll('_', ' ') }}
-            </p>
-            <p>
+            <div class="flex flex-wrap items-center justify-between gap-2">
+              <strong class="text-sm text-[#152b26]">
+                {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }} ·
+                {{ policy.vehicle_registration }}
+              </strong>
+              <span class="rounded-full bg-white px-2.5 py-0.5 text-xs font-semibold capitalize text-emerald-800 border border-emerald-200">
+                {{ policy.coverage_type.replaceAll('_', ' ') }} · {{ policy.status }}
+              </span>
+            </div>
+            <p class="mt-1.5 text-xs text-slate-700">
               Coverage limit ₹{{ policy.coverage_limit | number: '1.0-2' }} ·
               Deductible ₹{{ policy.deductible | number: '1.0-2' }} ·
               Zero depreciation {{ policy.zero_dep ? 'included' : 'not included' }}
             </p>
-            <small>
-              {{ policy.start_date | date: 'mediumDate' }}–{{ policy.end_date | date: 'mediumDate' }}
-              · Policy term
+            <small class="text-[11px] text-slate-500">
+              Term: {{ policy.start_date | date: 'mediumDate' }} – {{ policy.end_date | date: 'mediumDate' }}
             </small>
           </div>
+          @if (policy.status !== 'active' || policy.coverage_type === 'third_party') {
+            <div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              This policy is marked as <strong>{{ policy.status }}</strong> ({{ policy.coverage_type.replaceAll('_', ' ') }}).
+              Claims submitted on it will require claims-officer eligibility confirmation.
+            </div>
+          }
+          @if (policy.open_claim_count) {
+            <div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+              This vehicle currently has {{ policy.open_claim_count }} open claim{{ policy.open_claim_count === 1 ? '' : 's' }}.
+              Ensure this submission covers a separate incident before continuing.
+            </div>
+          }
         }
       </section>
 
@@ -106,8 +159,19 @@
           <span class="section-number">03</span>
           <div>
             <h2>What happened?</h2>
-            <p>A few details help us understand the incident.</p>
+            <p>Describe the collision and visible damage, or pick a quick template to customize.</p>
           </div>
+        </div>
+        <div class="mb-3 flex flex-wrap gap-1.5" role="group" aria-label="Incident description starters">
+          @for (item of scenarioTemplates; track item.label) {
+            <button
+              type="button"
+              class="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:border-[#1f5e4b] hover:bg-emerald-50 hover:text-[#152b26]"
+              (click)="applyScenario(item.text)"
+            >
+              + {{ item.label }}
+            </button>
+          }
         </div>
         <mat-form-field appearance="outline" class="full-width description-field">
           <mat-label>Incident description</mat-label>
@@ -132,8 +196,8 @@
         <span class="estimate-icon" aria-hidden="true">₹</span>
         <div class="estimate-copy">
           <h2>Garage repair estimate</h2>
-          <p>Upload the estimate document on the next step. You can enter its total here for a cross-check.</p>
-          <span class="demo-label">OPTIONAL · CROSS-CHECKED AGAINST THE UPLOADED ESTIMATE</span>
+          <p>Upload the garage estimate PDF next. Entering its total here adds an extra cross-check.</p>
+          <span class="demo-label">OPTIONAL · AUTOMATICALLY READ FROM PDF IF LEFT BLANK</span>
         </div>
         <mat-form-field appearance="outline" class="estimate-field">
           <mat-label>Optional amount (INR)</mat-label>
@@ -154,7 +218,7 @@
       <div class="form-note">
         <span class="note-mark" aria-hidden="true">i</span>
         <p>
-          This saves a draft. Next, add at least one vehicle photo and the garage estimate document.
+          This saves a draft. Next, drag and drop at least one vehicle photo and the garage estimate PDF to trigger live AI assessment.
         </p>
       </div>
 
@@ -164,7 +228,7 @@
 
       <div class="form-actions">
         <a mat-button routerLink="/claims">Cancel</a>
-        <button mat-flat-button color="primary" type="submit" [disabled]="submitting">
+        <button mat-flat-button color="primary" type="submit" [disabled]="submitting" class="!rounded-xl !px-6">
           @if (submitting) {
             <span class="button-loader" aria-hidden="true"></span>
           }

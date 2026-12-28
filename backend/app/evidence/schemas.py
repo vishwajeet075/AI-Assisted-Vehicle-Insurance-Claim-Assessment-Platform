@@ -1,5 +1,6 @@
 from datetime import datetime
 from enum import StrEnum
+from typing import Any
 
 from pydantic import BaseModel
 
@@ -15,6 +16,7 @@ class ImageEvidenceResponse(BaseModel):
     sha256: str
     size_bytes: int
     quality_status: str
+    forensics_metadata: dict[str, Any] | None = None
     created_at: datetime
 
 
@@ -25,6 +27,7 @@ class DocumentEvidenceResponse(BaseModel):
     sha256: str
     size_bytes: int
     parse_status: str
+    forensics_metadata: dict[str, Any] | None = None
     created_at: datetime
 
 

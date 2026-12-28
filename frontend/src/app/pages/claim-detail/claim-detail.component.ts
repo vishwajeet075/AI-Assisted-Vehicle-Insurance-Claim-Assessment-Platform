@@ -3,7 +3,7 @@ import {
   DecimalPipe,
   PercentPipe
 } from '@angular/common';
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, ElementRef, OnDestroy, OnInit, ViewChild, inject } from '@angular/core';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { DomSanitizer, SafeResourceUrl, SafeUrl } from '@angular/platform-browser';
 import { MatButtonModule } from '@angular/material/button';
@@ -14,20 +14,33 @@ import { ClaimApiService } from '../../core/claim-api.service';
 import { apiErrorMessage } from '../../core/api-error';
 import { AuthService } from '../../core/auth.service';
 import {
+  AssessmentProgress,
+  AssessmentProgressNode,
+  AssessmentReviewDecision,
   Claim,
   ClaimAssessment,
-  ClaimEvidence,
   ClaimAssessmentSummary,
+  ClaimEvidence,
+  CopilotMessage,
+  CopilotTurnItem,
   DocumentEvidence,
   DocumentType,
-  ImageEvidence,
-  AssessmentReviewDecision
+  ImageEvidence
 } from '../../core/models';
 
 interface PendingUpload {
   file: File;
   previewUrl: string;
   error: string;
+  captureSource?: 'live_camera' | 'gallery_upload';
+}
+
+export interface PipelineStageView {
+  id: string;
+  title: string;
+  subtitle: string;
+  status: 'queued' | 'running' | 'done' | 'skipped' | 'failed';
+  latencyMs: number | null;
 }
 
 @Component({
@@ -82,8 +95,29 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
   previewSafeUrl: SafeResourceUrl | null = null;
   previewImageSafeUrl: SafeUrl | null = null;
   previewIsImage = false;
+  draggingImages = false;
+  draggingDocuments = false;
+  liveProgress: AssessmentProgress | null = null;
+  liveElapsedSeconds = 0;
+  lineFilter: 'all' | 'flagged' | 'within' | 'unpriced' = 'all';
+  downloadingAdvice = false;
+  copilotMessages: CopilotMessage[] = [];
+  copilotInput = '';
+  copilotLoading = false;
+  copilotError = '';
+  readonly copilotPrompts: string[] = [
+    'Summarize discrepancies and applicable IMT clauses',
+    'What is a safe payout excluding unconfirmed estimate parts?',
+    'Draft a polite customer clarification request'
+  ];
+  @ViewChild('cameraVideo') cameraVideoRef?: ElementRef<HTMLVideoElement>;
+  cameraOpen = false;
+  cameraError = '';
+  private cameraStream: MediaStream | null = null;
   private previewObjectUrl: string | null = null;
   private journeyTimer: number | null = null;
+  private progressPollTimer: number | null = null;
+  private elapsedTimer: number | null = null;
   private journeyRefreshing = false;
 
   ngOnInit(): void {
@@ -100,6 +134,8 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     if (this.journeyTimer !== null) {
       window.clearInterval(this.journeyTimer);
     }
+    this.stopLiveProgressPolling();
+    this.closeCameraCapture();
     this.clearImagePreviews();
     this.clearPending(this.pendingImages);
     this.clearPending(this.pendingDocuments);
@@ -234,28 +270,56 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
   get canRetryAssessment(): boolean {
     const role = this.auth.currentUser()?.role;
     const assessment = this.assessment;
-    return (
-      (role === 'claims_officer' || role === 'admin') &&
-      this.claim?.status === 'under_review' &&
-      assessment !== null &&
+    if (
+      (role !== 'claims_officer' && role !== 'admin') ||
+      this.claim?.status !== 'under_review' ||
+      assessment === null
+    ) {
+      return false;
+    }
+    if (
       assessment.route === null &&
       (assessment.status === 'failed' || assessment.status === 'failed_validation')
-    );
+    ) {
+      return true;
+    }
+    if (assessment.status === 'review_required' && assessment.assessment_summary) {
+      const s = assessment.assessment_summary;
+      return [s.policy?.status, s.damage?.status, s.estimate?.status, s.fraud?.status, s.investigation?.status].some(
+        (st) => st === 'failed' || st === 'degraded'
+      );
+    }
+    return false;
   }
 
   get canSubmitClaimsOfficerDecision(): boolean {
     return this.canReviewAsClaimsOfficer && this.reviewReason.trim().length >= 3;
   }
 
+  get approvalBlockingReasons(): string[] {
+    const summary = this.assessment?.assessment_summary;
+    const eligibility = summary?.fraud.approval_eligibility;
+    if (
+      eligibility?.status === 'blocked' &&
+      this.assessment?.route !== 'fraud_cleared_review'
+    ) {
+      return eligibility.blocking_reasons ?? [];
+    }
+    return [];
+  }
+
   get canApproveClaim(): boolean {
     const summary = this.assessment?.assessment_summary;
-    return (
+    const inputsValid =
       summary?.policy.status === 'succeeded' &&
       summary.policy.eligible === true &&
       summary.estimate.status === 'succeeded' &&
       summary.estimate.reported_amount !== undefined &&
-      summary.estimate.reported_amount !== null
-    );
+      summary.estimate.reported_amount !== null;
+    if (!inputsValid) {
+      return false;
+    }
+    return this.approvalBlockingReasons.length === 0;
   }
 
   get canReferToFraud(): boolean {
@@ -373,14 +437,110 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
 
   onImageSelection(event: Event): void {
     const input = event.target as HTMLInputElement;
-    this.addPendingFiles(this.pendingImages, Array.from(input.files ?? []));
+    this.addPendingFiles(this.pendingImages, Array.from(input.files ?? []), 'gallery_upload');
     input.value = '';
+  }
+
+  onLiveCameraFileSelection(event: Event): void {
+    const input = event.target as HTMLInputElement;
+    this.addPendingFiles(this.pendingImages, Array.from(input.files ?? []), 'live_camera');
+    input.value = '';
+  }
+
+  async openCameraCapture(): Promise<void> {
+    this.cameraError = '';
+    if (!navigator.mediaDevices?.getUserMedia) {
+      this.cameraError = 'Live camera stream is unavailable in this browser; use Mobile Camera Capture or Choose photos.';
+      return;
+    }
+    this.closeCameraCapture();
+    this.cameraOpen = true;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: 'environment' }
+      });
+      this.cameraStream = stream;
+      window.setTimeout(() => {
+        const video = this.cameraVideoRef?.nativeElement;
+        if (video) {
+          video.srcObject = stream;
+          void video.play();
+        }
+      }, 0);
+    } catch {
+      this.cameraOpen = false;
+      this.cameraError = 'Camera access was denied or no camera device was found.';
+    }
+  }
+
+  captureLivePhoto(): void {
+    const video = this.cameraVideoRef?.nativeElement;
+    if (!video || !video.videoWidth || !video.videoHeight) {
+      this.cameraError = 'Camera preview is still warming up. Try again in a moment.';
+      return;
+    }
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      return;
+    }
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    canvas.toBlob(
+      (blob) => {
+        if (!blob) {
+          return;
+        }
+        const file = new File([blob], `live-capture-${Date.now()}.jpg`, { type: 'image/jpeg' });
+        this.addPendingFiles(this.pendingImages, [file], 'live_camera');
+        this.closeCameraCapture();
+      },
+      'image/jpeg',
+      0.92
+    );
+  }
+
+  closeCameraCapture(): void {
+    if (this.cameraStream) {
+      for (const track of this.cameraStream.getTracks()) {
+        track.stop();
+      }
+      this.cameraStream = null;
+    }
+    this.cameraOpen = false;
   }
 
   onDocumentSelection(event: Event): void {
     const input = event.target as HTMLInputElement;
     this.addPendingFiles(this.pendingDocuments, Array.from(input.files ?? []));
     input.value = '';
+  }
+
+  onImageDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.draggingImages = false;
+    if (!this.canUploadEvidence || this.uploading) {
+      return;
+    }
+    const files = Array.from(event.dataTransfer?.files ?? []).filter((f) =>
+      ['image/jpeg', 'image/png', 'image/webp'].includes(f.type)
+    );
+    if (files.length) {
+      this.addPendingFiles(this.pendingImages, files);
+    }
+  }
+
+  onDocumentDrop(event: DragEvent): void {
+    event.preventDefault();
+    this.draggingDocuments = false;
+    if (!this.canUploadEvidence || this.uploading) {
+      return;
+    }
+    const files = Array.from(event.dataTransfer?.files ?? []);
+    if (files.length) {
+      this.addPendingFiles(this.pendingDocuments, files);
+    }
   }
 
   setDocumentType(event: Event): void {
@@ -407,7 +567,9 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
 
     for (const pending of [...this.pendingImages]) {
       try {
-        await firstValueFrom(this.api.uploadImage(this.claimId, pending.file));
+        await firstValueFrom(
+          this.api.uploadImage(this.claimId, pending.file, pending.captureSource ?? 'gallery_upload')
+        );
         this.removePendingFile(this.pendingImages, this.pendingImages.indexOf(pending));
         uploadedCount += 1;
       } catch (error: unknown) {
@@ -585,15 +747,21 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     }
     this.submitting = true;
     this.errorMessage = '';
+    this.startLiveProgressPolling();
     try {
       this.claim = await firstValueFrom(this.api.submitClaim(this.claimId));
-      await Promise.all([this.loadAssessment(), this.reloadEvidence()]);
+      if (this.claim.status === 'processing') {
+        await this.waitForBackgroundCompletion();
+      }
+      this.claim = await firstValueFrom(this.api.getClaim(this.claimId));
+      await Promise.all([this.loadAssessment(), this.reloadEvidence(), this.loadProgressOnce()]);
       this.startJourneyPolling();
     } catch (error: unknown) {
       const message = apiErrorMessage(error);
       await this.loadPage();
       this.errorMessage = message;
     } finally {
+      this.stopLiveProgressPolling();
       this.submitting = false;
     }
   }
@@ -605,14 +773,20 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     this.resubmitting = true;
     this.errorMessage = '';
     this.uploadMessage = '';
+    this.startLiveProgressPolling();
     try {
       this.claim = await firstValueFrom(this.api.resubmitClaim(this.claimId));
-      await Promise.all([this.loadAssessment(), this.reloadEvidence()]);
+      if (this.claim.status === 'processing') {
+        await this.waitForBackgroundCompletion();
+      }
+      this.claim = await firstValueFrom(this.api.getClaim(this.claimId));
+      await Promise.all([this.loadAssessment(), this.reloadEvidence(), this.loadProgressOnce()]);
       this.startJourneyPolling();
       this.uploadMessage = 'Additional evidence submitted. Your claim has been reassessed.';
     } catch (error: unknown) {
       this.errorMessage = apiErrorMessage(error);
     } finally {
+      this.stopLiveProgressPolling();
       this.resubmitting = false;
     }
   }
@@ -732,15 +906,22 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     this.retryingAssessment = true;
     this.reviewError = '';
     this.reviewMessage = '';
+    this.startLiveProgressPolling();
     try {
       this.assessment = await firstValueFrom(
         this.api.retryClaimAssessment(this.claimId)
       );
+      if (this.assessment.status === 'running') {
+        await this.waitForBackgroundCompletion();
+      }
       this.claim = await firstValueFrom(this.api.getClaim(this.claimId));
+      await this.loadAssessment();
+      await this.loadProgressOnce();
       this.reviewMessage = 'Assessment restarted. The new result will appear here.';
     } catch (error: unknown) {
       this.reviewError = apiErrorMessage(error);
     } finally {
+      this.stopLiveProgressPolling();
       this.retryingAssessment = false;
     }
   }
@@ -800,6 +981,340 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     return claimNumber.length <= 14 ? claimNumber : claimNumber.slice(0, 12) + '…';
   }
 
+  get isAssessingLive(): boolean {
+    return this.submitting || this.resubmitting || this.retryingAssessment;
+  }
+
+  get canUseCopilot(): boolean {
+    return !this.isCustomer && Boolean(this.assessment);
+  }
+
+  setCopilotInput(event: Event): void {
+    this.copilotInput = (event.target as HTMLInputElement).value;
+  }
+
+  async askCopilot(prefill?: string): Promise<void> {
+    const question = (prefill ?? this.copilotInput).trim();
+    if (!this.canUseCopilot || this.copilotLoading || question.length < 3) {
+      return;
+    }
+    if (!prefill) {
+      this.copilotInput = '';
+    }
+    this.copilotError = '';
+    const history: CopilotTurnItem[] = this.copilotMessages.slice(-6).map((msg) => ({
+      role: msg.role,
+      content: msg.content.slice(0, 5000)
+    }));
+    this.copilotMessages.push({ role: 'user', content: question });
+    this.copilotLoading = true;
+    try {
+      const response = await firstValueFrom(
+        this.api.askCaseCopilot(this.claimId, question, history)
+      );
+      this.copilotMessages.push({
+        role: 'assistant',
+        content: response.answer,
+        cited_clauses: response.cited_clauses,
+        suggested_override_amount: response.suggested_override_amount,
+        tool_trace: response.tool_trace,
+        mode: response.mode
+      });
+    } catch (error: unknown) {
+      this.copilotMessages.pop();
+      if (!prefill && !this.copilotInput) {
+        this.copilotInput = question;
+      }
+      this.copilotError = apiErrorMessage(error);
+    } finally {
+      this.copilotLoading = false;
+    }
+  }
+
+  applySuggestedOverride(amount: number): void {
+    this.approvedAmountOverrideInput = String(amount);
+  }
+
+  async downloadSettlementAdvice(): Promise<void> {
+    if (!this.claim || this.downloadingAdvice) {
+      return;
+    }
+    this.downloadingAdvice = true;
+    this.errorMessage = '';
+    try {
+      const blob = await firstValueFrom(this.api.downloadSettlementAdvicePdf(this.claimId));
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement('a');
+      anchor.href = url;
+      anchor.download = `${this.claim.claim_number}-settlement-advice.pdf`;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    } catch (error: unknown) {
+      this.errorMessage = apiErrorMessage(error);
+    } finally {
+      this.downloadingAdvice = false;
+    }
+  }
+
+  get customerStepperIndex(): number {
+    const status = this.claim?.status;
+    if (status === 'approved' || status === 'rejected' || status === 'fraud_confirmed') {
+      return 4;
+    }
+    if (status === 'under_review' || status === 'action_required') {
+      return 3;
+    }
+    if (this.assessment) {
+      return 2;
+    }
+    return 1;
+  }
+
+  get pipelineStages(): PipelineStageView[] {
+    const nodes = new Map<string, AssessmentProgressNode>();
+    for (const item of this.liveProgress?.nodes ?? []) {
+      nodes.set(item.node_name, item);
+    }
+    const assessmentDone = Boolean(this.assessment) && !this.isAssessingLive;
+    const isRunningNow = this.isAssessingLive;
+
+    const specs: Array<{ id: string; title: string; subtitle: string; keys: string[]; parallelGroup?: number }> = [
+      {
+        id: 'intake',
+        title: 'Incident & Intake Triage',
+        subtitle: 'Normalizes accident type & dates',
+        keys: ['claim_intake'],
+        parallelGroup: 1
+      },
+      {
+        id: 'policy',
+        title: 'Insurer Policy Check',
+        subtitle: 'Verifies live registry & exclusions',
+        keys: ['policy_verification'],
+        parallelGroup: 1
+      },
+      {
+        id: 'damage',
+        title: 'Vision Damage Analysis',
+        subtitle: 'Detects vehicle class, plate & parts',
+        keys: ['damage_assessment'],
+        parallelGroup: 1
+      },
+      {
+        id: 'estimate',
+        title: 'Estimate OCR & Catalog',
+        subtitle: 'Extracts lines & matches OEM benchmarks',
+        keys: ['estimate_extraction', 'market_repair_estimation', 'estimate_validation'],
+        parallelGroup: 1
+      },
+      {
+        id: 'history_fraud',
+        title: 'History, Hash & Risk',
+        subtitle: 'dHash, repeat-parts & deterministic scoring',
+        keys: ['claim_history', 'fraud_analysis', 'fraud_scoring'],
+        parallelGroup: 2
+      },
+      {
+        id: 'investigator',
+        title: 'ReAct AI Investigator',
+        subtitle: 'Tool-calling check on flagged anomalies',
+        keys: ['claim_investigator'],
+        parallelGroup: 3
+      }
+    ];
+
+    const anyPhase1Done = ['claim_intake', 'policy_verification', 'estimate_extraction', 'claim_history'].some((k) =>
+      nodes.has(k)
+    );
+
+    return specs.map((spec) => {
+      const matched = spec.keys.map((k) => nodes.get(k)).filter((v): v is AssessmentProgressNode => Boolean(v));
+      if (matched.length) {
+        const failed = matched.some((m) => m.status === 'failed');
+        const terminalKey = spec.keys[spec.keys.length - 1];
+        const allFound = nodes.has(terminalKey) || spec.keys.every((k) => nodes.has(k));
+        const totalMs = matched.reduce((acc, item) => acc + (item.latency_ms ?? 0), 0);
+        return {
+          id: spec.id,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          status: failed ? 'failed' : allFound ? 'done' : 'running',
+          latencyMs: totalMs > 0 ? totalMs : null
+        };
+      }
+      if (assessmentDone) {
+        if (spec.id === 'investigator') {
+          const invStatus = this.assessment?.assessment_summary?.investigation?.status;
+          if (!invStatus || invStatus === 'not_run') {
+            return { id: spec.id, title: spec.title, subtitle: 'Skipped on clean low-risk claim', status: 'skipped', latencyMs: null };
+          }
+        }
+        return { id: spec.id, title: spec.title, subtitle: spec.subtitle, status: 'done', latencyMs: null };
+      }
+      if (isRunningNow) {
+        const activeGroup1 = spec.parallelGroup === 1;
+        const activeGroup2 = spec.parallelGroup === 2 && anyPhase1Done;
+        return {
+          id: spec.id,
+          title: spec.title,
+          subtitle: spec.subtitle,
+          status: activeGroup1 || activeGroup2 ? 'running' : 'queued',
+          latencyMs: null
+        };
+      }
+      return { id: spec.id, title: spec.title, subtitle: spec.subtitle, status: 'queued', latencyMs: null };
+    });
+  }
+
+  get pipelineCompletedCount(): number {
+    return this.pipelineStages.filter((s) => s.status === 'done' || s.status === 'skipped').length;
+  }
+
+  get pipelineProgressPercent(): number {
+    const total = this.pipelineStages.length;
+    if (!total) {
+      return 0;
+    }
+    return Math.round((this.pipelineCompletedCount / total) * 100);
+  }
+
+  riskGaugeDashOffset(score: number | null | undefined): number {
+    const circumference = 2 * Math.PI * 36;
+    const clamped = Math.max(0, Math.min(100, score ?? 0));
+    return circumference * (1 - clamped / 100);
+  }
+
+  riskGaugeColor(score: number | null | undefined): string {
+    if (score === null || score === undefined) {
+      return '#64748b';
+    }
+    if (score > 70) {
+      return '#dc2626';
+    }
+    if (score >= 30) {
+      return '#d97706';
+    }
+    return '#15803d';
+  }
+
+  ctlRatioPercent(summary: ClaimAssessmentSummary): number | null {
+    const reported = summary.estimate.reported_amount;
+    const idv = summary.policy.insured_declared_value;
+    if (reported === undefined || reported === null || !idv || idv <= 0) {
+      return null;
+    }
+    return Math.min(100, Math.round((reported / idv) * 100));
+  }
+
+  confirmedDamageParts(summary: ClaimAssessmentSummary): string[] {
+    const detected = summary.damage.damaged_parts ?? [];
+    const notOnEstimate = new Set(summary.estimate.image_parts_not_on_estimate ?? []);
+    return detected.filter((part) => !notOnEstimate.has(part));
+  }
+
+  setLineFilter(filter: 'all' | 'flagged' | 'within' | 'unpriced'): void {
+    this.lineFilter = filter;
+  }
+
+  filteredLineComparisons(summary: ClaimAssessmentSummary) {
+    const lines = summary.estimate.line_comparisons ?? [];
+    if (this.lineFilter === 'flagged') {
+      return lines.filter((l) => l.status === 'above' || l.status === 'below');
+    }
+    if (this.lineFilter === 'within') {
+      return lines.filter((l) => l.status === 'within');
+    }
+    if (this.lineFilter === 'unpriced') {
+      return lines.filter((l) => l.status === 'unpriced' || l.status === 'not_benchmarked');
+    }
+    return lines;
+  }
+
+  lineRangePercent(line: { line_total: number; expected_min: number | null; expected_max: number | null }): number | null {
+    if (line.expected_max === null || line.expected_max <= 0) {
+      return null;
+    }
+    const ceiling = Math.max(line.expected_max * 1.4, line.line_total);
+    return Math.min(100, Math.max(4, Math.round((line.line_total / ceiling) * 100)));
+  }
+
+  liveSettlementPreview(summary: ClaimAssessmentSummary): {
+    repairBasis: number;
+    deductible: number;
+    estimatedPayout: number;
+    isOverride: boolean;
+  } | null {
+    const reported = summary.estimate.reported_amount;
+    const limit = summary.policy.coverage_limit;
+    const deductible = summary.policy.deductible ?? 0;
+    if (reported === undefined || reported === null || limit === undefined) {
+      return null;
+    }
+    const override = this.parsedApprovedAmountOverride();
+    const useOverride = override !== null && !Number.isNaN(override) && override > 0;
+    const repairBasis = useOverride ? override : reported;
+    const estimatedPayout = Math.max(0, Math.min(repairBasis, limit) - deductible);
+    return {
+      repairBasis,
+      deductible,
+      estimatedPayout,
+      isOverride: useOverride
+    };
+  }
+
+  private startLiveProgressPolling(): void {
+    this.stopLiveProgressPolling();
+    this.liveElapsedSeconds = 0;
+    this.liveProgress = { claim_id: this.claimId, run_id: null, workflow_status: 'running', nodes: [] };
+    this.elapsedTimer = window.setInterval(() => {
+      this.liveElapsedSeconds += 1;
+    }, 1000);
+    if (typeof this.api.getClaimAssessmentProgress !== 'function') {
+      return;
+    }
+    void this.loadProgressOnce();
+    this.progressPollTimer = window.setInterval(() => {
+      void this.loadProgressOnce();
+    }, 850);
+  }
+
+  private stopLiveProgressPolling(): void {
+    if (this.progressPollTimer !== null) {
+      window.clearInterval(this.progressPollTimer);
+      this.progressPollTimer = null;
+    }
+    if (this.elapsedTimer !== null) {
+      window.clearInterval(this.elapsedTimer);
+      this.elapsedTimer = null;
+    }
+  }
+
+  private async loadProgressOnce(): Promise<void> {
+    if (typeof this.api.getClaimAssessmentProgress !== 'function') {
+      return;
+    }
+    try {
+      this.liveProgress = await firstValueFrom(this.api.getClaimAssessmentProgress(this.claimId));
+    } catch {
+      // Progress polling is strictly best-effort UI feedback.
+    }
+  }
+
+  private async waitForBackgroundCompletion(): Promise<void> {
+    if (typeof this.api.getClaimAssessmentProgress !== 'function') {
+      return;
+    }
+    const deadline = Date.now() + 120_000;
+    while (Date.now() < deadline) {
+      await new Promise<void>((resolve) => window.setTimeout(resolve, 650));
+      await this.loadProgressOnce();
+      const status = this.liveProgress?.workflow_status;
+      if (status && status !== 'running') {
+        return;
+      }
+    }
+  }
+
   async deleteDraftClaim(): Promise<void> {
     if (!this.canEditDraft || this.deletingClaim) {
       return;
@@ -828,6 +1343,17 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
       this.loading = false;
       await this.loadImagePreviews();
       if (!this.isDraft) {
+        if (this.claim.status === 'processing') {
+          this.submitting = true;
+          this.startLiveProgressPolling();
+          try {
+            await this.waitForBackgroundCompletion();
+            this.claim = await firstValueFrom(this.api.getClaim(this.claimId));
+          } finally {
+            this.stopLiveProgressPolling();
+            this.submitting = false;
+          }
+        }
         await this.loadAssessment();
       }
     } catch (error: unknown) {
@@ -850,6 +1376,7 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     this.assessmentError = '';
     try {
       this.assessment = await firstValueFrom(this.api.getClaimAssessment(this.claimId));
+      await this.loadProgressOnce();
     } catch (error: unknown) {
       this.assessment = null;
       this.assessmentError = apiErrorMessage(error);
@@ -877,12 +1404,17 @@ export class ClaimDetailComponent implements OnInit, OnDestroy {
     }
   }
 
-  private addPendingFiles(target: PendingUpload[], files: File[]): void {
+  private addPendingFiles(
+    target: PendingUpload[],
+    files: File[],
+    captureSource: 'live_camera' | 'gallery_upload' = 'gallery_upload'
+  ): void {
     for (const file of files) {
       target.push({
         file,
         previewUrl: file.type.startsWith('image/') ? URL.createObjectURL(file) : '',
-        error: ''
+        error: '',
+        captureSource
       });
     }
   }

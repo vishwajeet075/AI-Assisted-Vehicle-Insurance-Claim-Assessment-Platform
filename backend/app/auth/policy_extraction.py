@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import re
 from datetime import date
 from decimal import Decimal
 from io import BytesIO
@@ -7,7 +8,7 @@ from io import BytesIO
 import pypdfium2 as pdfium
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError, AsyncOpenAI
 from PIL import Image
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, field_validator
 
 from app.auth.schemas import PolicyExtractedFacts
 from app.workflow.model_output import unwrap_json_fence
@@ -26,10 +27,15 @@ vehicle_model, vehicle_variant, vehicle_year, fuel_type, policy_issue_date,
 start_date, end_date, status, coverage_type, coverage_limit, deductible,
 zero_depreciation, insured_declared_value, ncb_percentage, add_ons.
 
-Use null for missing fields. Dates must use YYYY-MM-DD. Currency fields must be
-JSON numbers without currency symbols or commas. Vehicle year must be a JSON
-integer. zero_depreciation must be true only if explicitly printed.
+Use null for missing or "Not applicable" fields. Dates must use YYYY-MM-DD.
+Currency and percentage fields must be JSON numbers without currency symbols,
+commas, or percent signs. Vehicle year must be a JSON integer. zero_depreciation
+must be true only if explicitly printed. add_ons must be a JSON array of
+strings (use [] when none are listed).
 """.strip()
+
+_NONE_TOKENS = {"", "none", "nil", "n/a", "na", "not applicable", "unavailable"}
+_NUMERIC_TOKEN = re.compile(r"-?\d+(?:\.\d+)?")
 
 
 class PolicyExtractionOutput(BaseModel):
@@ -55,6 +61,56 @@ class PolicyExtractionOutput(BaseModel):
     insured_declared_value: Decimal | None = Field(default=None, ge=0)
     ncb_percentage: Decimal | None = Field(default=None, ge=0, le=100)
     add_ons: list[str] = Field(default_factory=list, max_length=50)
+
+    @field_validator("add_ons", mode="before")
+    @classmethod
+    def normalize_add_ons(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            parts = [part.strip() for part in re.split(r"[,;\n]+", value)]
+            return [part for part in parts if part.casefold() not in _NONE_TOKENS]
+        if isinstance(value, list):
+            normalized: list[str] = []
+            for item in value:
+                if item is None:
+                    continue
+                text = str(item).strip()
+                if text.casefold() not in _NONE_TOKENS:
+                    normalized.append(text)
+            return normalized
+        return []
+
+    @field_validator(
+        "coverage_limit",
+        "deductible",
+        "insured_declared_value",
+        "ncb_percentage",
+        mode="before",
+    )
+    @classmethod
+    def normalize_numeric_fields(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        stripped = value.strip()
+        if stripped.casefold() in _NONE_TOKENS:
+            return None
+        match = _NUMERIC_TOKEN.search(stripped.replace(",", ""))
+        return match.group(0) if match is not None else None
+
+    @field_validator("zero_depreciation", mode="before")
+    @classmethod
+    def normalize_zero_depreciation(cls, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        key = value.strip().casefold()
+        if key in _NONE_TOKENS:
+            return None
+        if key in {"true", "yes", "included", "covered", "active"}:
+            return True
+        if key in {"false", "no", "not included", "excluded"}:
+            return False
+        return value
 
 
 class PolicyExtractionError(Exception):

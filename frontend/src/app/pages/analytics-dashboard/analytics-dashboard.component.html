@@ -1,0 +1,384 @@
+<section class="mb-6 flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-[#1f6b56]">
+      OPERATIONS &amp; AI OBSERVABILITY
+    </span>
+    <h1 class="mt-1 text-3xl font-bold tracking-tight text-[#152b26]">
+      AI &amp; Claims Telemetry
+    </h1>
+    <p class="mt-1 text-sm text-slate-600">
+      Live LangGraph pipeline latency, model reliability, straight-through processing rate, and financial exposure.
+    </p>
+  </div>
+
+  <div class="flex flex-wrap items-center gap-2.5">
+    <div class="inline-flex rounded-xl border border-slate-200 bg-white p-1 shadow-2xs" role="group" aria-label="Time window">
+      <button
+        type="button"
+        class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+        [class]="selectedDays === 7 ? 'bg-[#14332b] text-white' : 'text-slate-600 hover:bg-slate-100'"
+        (click)="selectWindow(7)"
+      >
+        7 days
+      </button>
+      <button
+        type="button"
+        class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+        [class]="selectedDays === 30 ? 'bg-[#14332b] text-white' : 'text-slate-600 hover:bg-slate-100'"
+        (click)="selectWindow(30)"
+      >
+        30 days
+      </button>
+      <button
+        type="button"
+        class="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors"
+        [class]="selectedDays === null ? 'bg-[#14332b] text-white' : 'text-slate-600 hover:bg-slate-100'"
+        (click)="selectWindow(null)"
+      >
+        All time
+      </button>
+    </div>
+
+    <button mat-stroked-button type="button" class="!rounded-xl" [disabled]="loading" (click)="refresh()">
+      {{ loading ? 'Loading…' : 'Refresh telemetry' }}
+    </button>
+  </div>
+</section>
+
+@if (errorMessage) {
+  <div class="mb-5 flex items-center justify-between rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alert">
+    <span>{{ errorMessage }}</span>
+    <button mat-button type="button" (click)="refresh()">Try again</button>
+  </div>
+}
+
+@if (loading && !overview) {
+  <div class="flex items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white p-12 text-sm text-slate-600">
+    <mat-spinner diameter="32" />
+    <span>Aggregating workflow telemetry…</span>
+  </div>
+} @else if (overview; as data) {
+  <section class="mb-6 grid gap-3.5 sm:grid-cols-2 lg:grid-cols-5" aria-label="Executive telemetry KPIs">
+    <article class="rounded-2xl border border-slate-200 border-t-4 border-t-[#1f5e4b] bg-white p-4 shadow-2xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Assessed claims</span>
+      <strong class="mt-1 block text-2xl font-extrabold tabular-nums text-[#152b26]">
+        {{ data.kpis.total_claims }}
+      </strong>
+      <small class="mt-1 block text-xs text-slate-600">
+        {{ data.kpis.total_runs }} runs · {{ data.kpis.draft_claims }} drafts
+      </small>
+    </article>
+
+    <article class="rounded-2xl border border-emerald-200 border-t-4 border-t-emerald-600 bg-gradient-to-br from-emerald-50/50 to-white p-4 shadow-2xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-emerald-800">Straight-through rate</span>
+      <strong class="mt-1 block text-2xl font-extrabold tabular-nums text-emerald-950">
+        {{ data.kpis.stp_rate_pct | number: '1.0-1' }}%
+      </strong>
+      <small class="mt-1 block text-xs text-emerald-800/80">
+        {{ data.kpis.auto_approved_count }} auto-approved cleanly
+      </small>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 border-t-4 border-t-amber-500 bg-white p-4 shadow-2xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Average risk score</span>
+      <strong class="mt-1 block text-2xl font-extrabold tabular-nums text-slate-900">
+        {{ data.kpis.avg_fraud_score !== null ? (data.kpis.avg_fraud_score + '/100') : '—' }}
+      </strong>
+      <small class="mt-1 block text-xs text-slate-600">
+        {{ data.kpis.fraud_confirmed_count }} fraud confirmed · {{ data.kpis.under_review_count }} open
+      </small>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 border-t-4 border-t-indigo-600 bg-white p-4 shadow-2xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Avg pipeline latency</span>
+      <strong class="mt-1 block text-2xl font-extrabold tabular-nums text-slate-900">
+        {{ formatSeconds(data.kpis.avg_turnaround_ms) }}
+      </strong>
+      <small class="mt-1 block text-xs text-slate-600">
+        End-to-end parallel DAG runtime
+      </small>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 border-t-4 border-t-[#d6a958] bg-white p-4 shadow-2xs">
+      <span class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Claimed vs saved</span>
+      <strong class="mt-1 block text-xl font-extrabold tabular-nums text-slate-900">
+        ₹{{ data.financials.total_claimed_estimate | number: '1.0-0' }}
+      </strong>
+      <small class="mt-1 block text-xs font-semibold text-emerald-700 tabular-nums">
+        ₹{{ data.financials.total_savings_amount | number: '1.0-0' }} saved · {{ data.financials.ctl_flagged_count }} CTL
+      </small>
+    </article>
+  </section>
+
+  <section class="mb-6 grid gap-5 lg:grid-cols-2">
+    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs" aria-label="Routing and risk breakdown">
+      <h2 class="text-base font-bold text-[#152b26]">Routing &amp; Risk Tier Mix</h2>
+      <p class="mt-0.5 text-xs text-slate-500">Distribution across workflow outcomes and deterministic fraud scoring tiers.</p>
+
+      @if (data.route_breakdown.length) {
+        <div class="mt-4">
+          <div class="flex h-3 w-full overflow-hidden rounded-full bg-slate-100">
+            @for (route of data.route_breakdown; track route.key) {
+              <div
+                [class]="routeColorClass(route.key)"
+                [style.width.%]="routePercent(route)"
+                [title]="route.label + ': ' + route.count"
+              ></div>
+            }
+          </div>
+          <ul class="mt-3 grid gap-2 sm:grid-cols-2">
+            @for (route of data.route_breakdown; track route.key) {
+              <li class="flex items-center justify-between rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs">
+                <span class="flex items-center gap-2 font-medium text-slate-700">
+                  <span class="h-2.5 w-2.5 rounded-full" [class]="routeColorClass(route.key)"></span>
+                  {{ route.label }}
+                </span>
+                <strong class="tabular-nums text-slate-900">{{ route.count }} ({{ routePercent(route) }}%)</strong>
+              </li>
+            }
+          </ul>
+        </div>
+      } @else {
+        <p class="mt-4 text-xs text-slate-500">No workflow routing data in this time window.</p>
+      }
+
+      <div class="mt-5 border-t border-slate-100 pt-4">
+        <span class="block text-[11px] font-bold uppercase tracking-wider text-slate-500">Risk score tiers</span>
+        <div class="mt-2.5 space-y-2">
+          @for (tier of data.risk_distribution; track tier.key) {
+            <div>
+              <div class="flex items-center justify-between text-xs">
+                <span class="font-medium text-slate-700">{{ tier.label }}</span>
+                <strong class="tabular-nums text-slate-900">{{ tier.count }} ({{ riskPercent(tier) }}%)</strong>
+              </div>
+              <div class="mt-1 h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                <div
+                  class="h-full rounded-full"
+                  [class]="tier.key === 'high' ? 'bg-red-600' : tier.key === 'medium' ? 'bg-amber-500' : 'bg-emerald-600'"
+                  [style.width.%]="riskPercent(tier)"
+                ></div>
+              </div>
+            </div>
+          }
+        </div>
+      </div>
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs" aria-label="AI quality and risk signals">
+      <h2 class="text-base font-bold text-[#152b26]">AI Quality, ReAct &amp; Fraud Signals</h2>
+      <p class="mt-0.5 text-xs text-slate-500">Repair catalog match coverage, ReAct investigator trigger rate, and recurring anomalies.</p>
+
+      <div class="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <div class="rounded-xl border border-slate-100 bg-slate-50 p-3">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-500">Catalog coverage</span>
+          <strong class="mt-1 block text-lg font-extrabold tabular-nums text-[#152b26]">
+            {{ data.ai_health.avg_evidence_coverage_pct !== null ? (data.ai_health.avg_evidence_coverage_pct + '%') : '—' }}
+          </strong>
+        </div>
+        <div class="rounded-xl border border-indigo-100 bg-indigo-50/70 p-3">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-indigo-700">ReAct invoked</span>
+          <strong class="mt-1 block text-lg font-extrabold tabular-nums text-indigo-950">
+            {{ data.ai_health.investigator_invoked_count }}
+          </strong>
+          <small class="text-[11px] text-indigo-700">{{ data.ai_health.investigator_skipped_count }} skipped cleanly</small>
+        </div>
+        <div class="rounded-xl border border-amber-100 bg-amber-50/70 p-3">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-amber-800">Duplicate &amp; forensics</span>
+          <strong class="mt-1 block text-lg font-extrabold tabular-nums text-amber-950">
+            {{ data.ai_health.reused_evidence_hits + data.ai_health.perceptual_duplicate_hits + (data.ai_health.forensics_anomaly_hits ?? 0) }}
+          </strong>
+          <small class="text-[11px] text-amber-800">{{ data.ai_health.forensics_anomaly_hits ?? 0 }} EXIF/PDF · {{ data.ai_health.synthetic_or_spoofed_media_hits ?? 0 }} AI/spoof · {{ data.ai_health.policy_fallback_count }} fallbacks</small>
+        </div>
+      </div>
+
+      <div class="mt-5 border-t border-slate-100 pt-4">
+        <span class="block text-[11px] font-bold uppercase tracking-wider text-slate-500">Top active risk signals</span>
+        @if (data.signal_frequency.length) {
+          <div class="mt-2.5 space-y-2">
+            @for (sig of data.signal_frequency; track sig.key) {
+              <div>
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-medium text-slate-700">{{ sig.label }}</span>
+                  <strong class="tabular-nums text-slate-900">{{ sig.count }}</strong>
+                </div>
+                <div class="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-100">
+                  <div class="h-full rounded-full bg-rose-500" [style.width.%]="signalBarPercent(sig)"></div>
+                </div>
+              </div>
+            }
+          </div>
+        } @else {
+          <p class="mt-2 text-xs text-slate-500">No risk signals triggered in this time window.</p>
+        }
+      </div>
+    </article>
+  </section>
+
+  <section class="mb-6 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs" aria-label="Per-agent model telemetry">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h2 class="text-base font-bold text-[#152b26]">LangGraph Node &amp; LLM Latency Telemetry</h2>
+        <p class="mt-0.5 text-xs text-slate-500">Recorded from live `AgentExecutionLog` spans across parallel and conditional steps.</p>
+      </div>
+      <div class="inline-flex rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs" role="group" aria-label="Sort agent telemetry">
+        <button
+          type="button"
+          class="rounded-lg px-2.5 py-1 font-semibold"
+          [class]="agentSortMode === 'pipeline' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'"
+          (click)="setAgentSort('pipeline')"
+        >
+          Pipeline order
+        </button>
+        <button
+          type="button"
+          class="rounded-lg px-2.5 py-1 font-semibold"
+          [class]="agentSortMode === 'latency' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'"
+          (click)="setAgentSort('latency')"
+        >
+          Slowest first
+        </button>
+      </div>
+    </div>
+
+    @if (sortedAgents.length) {
+      <div class="mt-4 overflow-x-auto">
+        <table class="w-full text-left text-xs">
+          <thead>
+            <tr class="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+              <th class="py-2 pr-3">Node</th>
+              <th class="py-2 pr-3">Model / Engine</th>
+              <th class="py-2 pr-3">Runs</th>
+              <th class="py-2 pr-3">Success</th>
+              <th class="py-2 pr-3">Avg Latency</th>
+              <th class="py-2 pr-3">P95</th>
+              <th class="py-2">Latency profile</th>
+            </tr>
+          </thead>
+          <tbody>
+            @for (item of sortedAgents; track item.node_name + ':' + item.model_name) {
+              <tr class="border-b border-slate-100">
+                <td class="py-2.5 pr-3 font-semibold text-slate-900">
+                  {{ item.node_name.replaceAll('_', ' ') }}
+                </td>
+                <td class="py-2.5 pr-3">
+                  <span class="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-700">
+                    {{ item.model_name }}
+                  </span>
+                </td>
+                <td class="py-2.5 pr-3 tabular-nums text-slate-700">{{ item.run_count }}</td>
+                <td class="py-2.5 pr-3">
+                  <span
+                    class="rounded-full px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                    [class]="item.success_rate_pct >= 95 ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'"
+                  >
+                    {{ item.success_rate_pct | number: '1.0-1' }}%
+                  </span>
+                </td>
+                <td class="py-2.5 pr-3 font-semibold tabular-nums text-slate-900">
+                  {{ item.avg_latency_ms !== null ? (item.avg_latency_ms + ' ms') : '—' }}
+                </td>
+                <td class="py-2.5 pr-3 tabular-nums text-slate-600">
+                  {{ item.p95_latency_ms !== null ? (item.p95_latency_ms + ' ms') : '—' }}
+                </td>
+                <td class="py-2.5 min-w-[8rem]">
+                  <div class="h-2 w-full overflow-hidden rounded-full bg-slate-100">
+                    <div
+                      class="h-full rounded-full bg-[#1f5e4b]"
+                      [style.width.%]="agentBarPercent(item)"
+                    ></div>
+                  </div>
+                </td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    } @else {
+      <p class="mt-4 text-xs text-slate-500">No agent execution logs recorded yet in this time window.</p>
+    }
+  </section>
+
+  <section class="grid gap-5 lg:grid-cols-3">
+    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs" aria-label="Vehicle fleet breakdown">
+      <h2 class="text-base font-bold text-[#152b26]">Claims by Vehicle Model</h2>
+      <p class="mt-0.5 text-xs text-slate-500">Volume and average repair quote by insured model.</p>
+      @if (data.vehicle_breakdown.length) {
+        <ul class="mt-4 space-y-2.5">
+          @for (veh of data.vehicle_breakdown; track veh.vehicle_label) {
+            <li class="rounded-xl border border-slate-100 bg-slate-50/80 p-3 text-xs">
+              <div class="flex items-center justify-between gap-2">
+                <strong class="text-slate-900">{{ veh.vehicle_label }}</strong>
+                <span class="rounded-full bg-white px-2 py-0.5 font-semibold text-slate-700 border border-slate-200">
+                  {{ veh.claim_count }} claim{{ veh.claim_count === 1 ? '' : 's' }}
+                </span>
+              </div>
+              <div class="mt-1 flex items-center justify-between text-[11px] text-slate-600">
+                <span>Avg quote: <strong class="tabular-nums">{{ veh.avg_reported_amount !== null ? ('₹' + (veh.avg_reported_amount | number: '1.0-0')) : '—' }}</strong></span>
+                <span>Avg risk: <strong class="tabular-nums">{{ veh.avg_fraud_score !== null ? (veh.avg_fraud_score + '/100') : '—' }}</strong></span>
+              </div>
+            </li>
+          }
+        </ul>
+      } @else {
+        <p class="mt-4 text-xs text-slate-500">No vehicle claim activity yet.</p>
+      }
+    </article>
+
+    <article class="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs lg:col-span-2" aria-label="Recent pipeline runs">
+      <h2 class="text-base font-bold text-[#152b26]">Recent Assessment Runs</h2>
+      <p class="mt-0.5 text-xs text-slate-500">Latest executed LangGraph runs; click any case to inspect its full investigation workspace.</p>
+      @if (data.recent_runs.length) {
+        <div class="mt-4 overflow-x-auto">
+          <table class="w-full text-left text-xs">
+            <thead>
+              <tr class="border-b border-slate-200 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                <th class="py-2 pr-3">Claim</th>
+                <th class="py-2 pr-3">Vehicle</th>
+                <th class="py-2 pr-3">Route</th>
+                <th class="py-2 pr-3">Risk</th>
+                <th class="py-2 pr-3">Quote / Payout</th>
+                <th class="py-2">Latency</th>
+              </tr>
+            </thead>
+            <tbody>
+              @for (run of data.recent_runs; track run.claim_id + ':' + run.created_at) {
+                <tr class="border-b border-slate-100 hover:bg-slate-50">
+                  <td class="py-2.5 pr-3">
+                    <a class="font-bold text-[#1f5e4b] underline" [routerLink]="['/claims', run.claim_id]" [title]="run.claim_number">
+                      #{{ run.claim_id }} · {{ shortClaimNumber(run.claim_number) }}
+                    </a>
+                    @if (run.investigator_ran) {
+                      <span class="ml-1 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-semibold text-indigo-800">ReAct</span>
+                    }
+                  </td>
+                  <td class="py-2.5 pr-3 text-slate-700">{{ run.vehicle_label }}</td>
+                  <td class="py-2.5 pr-3">
+                    <span [class]="'rounded-full border px-2 py-0.5 text-[10px] font-bold capitalize ' + routeBadgeClass(run.route)">
+                      {{ (run.route ?? run.workflow_status).replaceAll('_', ' ') }}
+                    </span>
+                  </td>
+                  <td class="py-2.5 pr-3 font-bold tabular-nums text-slate-900">
+                    {{ run.fraud_score !== null ? (run.fraud_score + '/100') : '—' }}
+                  </td>
+                  <td class="py-2.5 pr-3 tabular-nums text-slate-700">
+                    {{ run.reported_amount !== null ? ('₹' + (run.reported_amount | number: '1.0-0')) : '—' }}
+                    @if (run.recommended_payout !== null) {
+                      <span class="block text-[11px] font-semibold text-emerald-700">
+                        Payout ₹{{ run.recommended_payout | number: '1.0-0' }}
+                      </span>
+                    }
+                  </td>
+                  <td class="py-2.5 tabular-nums text-slate-600">
+                    {{ formatSeconds(run.total_latency_ms) }}
+                  </td>
+                </tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      } @else {
+        <p class="mt-4 text-xs text-slate-500">No workflow runs recorded yet.</p>
+      }
+    </article>
+  </section>
+}

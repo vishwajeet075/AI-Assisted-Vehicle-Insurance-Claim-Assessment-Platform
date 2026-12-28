@@ -14,6 +14,7 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from app.api.auth import router as auth_router
 from app.auth.policy_extraction import (
     PolicyExtractionError,
+    PolicyExtractionOutput,
     PolicyPDFExtractor,
     validate_policy_pdf,
 )
@@ -216,3 +217,33 @@ def test_policy_extract_api_fails_closed_without_ownership_verifier(tmp_path) ->
             await engine.dispose()
 
     asyncio.run(exercise())
+
+
+def test_policy_extraction_output_normalizes_string_addons_and_na_fields() -> None:
+    parsed = PolicyExtractionOutput.model_validate(
+        {
+            "policy_number": "NEX-2026-TPO-04",
+            "status": "Active",
+            "coverage_type": "Third Party",
+            "coverage_limit": "INR 200,000",
+            "deductible": "Rs. 2,000",
+            "zero_depreciation": "Not included",
+            "insured_declared_value": "Not applicable",
+            "ncb_percentage": "25%",
+            "add_ons": "Zero depreciation, Roadside assistance",
+        }
+    )
+    assert parsed.coverage_limit == 200000
+    assert parsed.deductible == 2000
+    assert parsed.zero_depreciation is False
+    assert parsed.insured_declared_value is None
+    assert parsed.ncb_percentage == 25
+    assert parsed.add_ons == ["Zero depreciation", "Roadside assistance"]
+
+    none_addons = PolicyExtractionOutput.model_validate(
+        {
+            "policy_number": "HYN-2026-64VB-03",
+            "add_ons": "None",
+        }
+    )
+    assert none_addons.add_ons == []

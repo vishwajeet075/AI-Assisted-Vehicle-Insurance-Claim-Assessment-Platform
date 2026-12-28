@@ -18,7 +18,7 @@ from app.workflow.openai_intake import OpenAICompatibleClaimIntakeAgent
 from app.workflow.repair_costs import RepairCostCatalog
 from app.workflow.schemas import ClaimWorkflowInput
 
-_BASE_URL = "https://openai.generative.engine.capgemini.com/v1"
+_BASE_URL = "https://example.invalid/v1"
 _INTAKE_MODEL = "gemini-2.5-flash"
 _DAMAGE_MODEL = "qwen.qwen3-vl-235b-a22b"
 
@@ -448,6 +448,7 @@ def test_damage_assessment_extracts_vision_metadata_and_normalizes_aliases(monke
                                         "impact_zones": ["front_left"],
                                         "observed_vehicle_class": "Compact SUV",
                                         "image_quality": "blurry",
+                                        "observed_registration": "mh 12 ab-1234",
                                     }
                                 )
                             ),
@@ -495,4 +496,5 @@ def test_damage_assessment_extracts_vision_metadata_and_normalizes_aliases(monke
     assert result["impact_zones"] == ["front", "left"]
     assert result["observed_vehicle_class"] == "compact_suv"
     assert result["image_quality"] == "low_light_or_blurry"
+    assert result["observed_registration"] == "MH12AB1234"
 

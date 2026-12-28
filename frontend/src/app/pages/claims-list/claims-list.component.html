@@ -1,8 +1,8 @@
 <section class="page-heading">
   <div>
-    <span class="eyebrow">YOUR WORKSPACE</span>
+    <span class="eyebrow">CUSTOMER WORKSPACE</span>
     <h1>My claims</h1>
-    <p>Keep track of your vehicle claims and what needs your attention.</p>
+    <p>Monitor live AI claim assessments, add evidence, and review settlement updates.</p>
   </div>
   <a mat-flat-button color="primary" routerLink="/claims/new" class="new-claim-button">
     <span class="plus-mark" aria-hidden="true">+</span>
@@ -11,50 +11,107 @@
 </section>
 
 <section class="summary-grid" aria-label="Claim summary">
-  <article class="summary-card summary-total">
+  <button
+    type="button"
+    class="summary-card summary-total"
+    [class.summary-card-active]="filter === 'all'"
+    (click)="setFilter('all')"
+  >
     <span class="summary-label">ALL CLAIMS</span>
-    <strong>{{ total }}</strong>
-    <span class="summary-caption">in your workspace</span>
-    <span class="summary-symbol">↗</span>
-  </article>
-  <article class="summary-card">
+    <strong class="tabular-nums">{{ total }}</strong>
+    <span class="summary-caption">Total claims on your account</span>
+    <span class="summary-symbol" aria-hidden="true">↗</span>
+  </button>
+  <button
+    type="button"
+    class="summary-card"
+    [class.summary-card-active]="filter === 'draft'"
+    (click)="setFilter('draft')"
+  >
     <span class="summary-label">DRAFTS</span>
-    <strong>{{ draftCount }}</strong>
-    <span class="summary-caption">ready for your next step</span>
-    <span class="summary-symbol symbol-gold">✦</span>
-  </article>
-  <article class="summary-card">
+    <strong class="tabular-nums">{{ draftCount }}</strong>
+    <span class="summary-caption">Awaiting photos or submission</span>
+    <span class="summary-symbol symbol-gold" aria-hidden="true">✦</span>
+  </button>
+  <button
+    type="button"
+    class="summary-card"
+    [class.summary-card-active]="filter === 'submitted'"
+    (click)="setFilter('submitted')"
+  >
     <span class="summary-label">SUBMITTED</span>
-    <strong>{{ submittedCount }}</strong>
-    <span class="summary-caption">sent for assessment</span>
-    <span class="summary-symbol symbol-blue">✓</span>
-  </article>
+    <strong class="tabular-nums">{{ submittedCount }}</strong>
+    <span class="summary-caption">Processed by AI &amp; review team</span>
+    <span class="summary-symbol symbol-blue" aria-hidden="true">✓</span>
+  </button>
 </section>
+
+@if (policies.length > 1) {
+  <section class="garage-strip" aria-label="Filter by insured vehicle">
+    <button
+      type="button"
+      class="vehicle-chip"
+      [class.vehicle-chip-active]="selectedPolicyNumber === ''"
+      (click)="selectedPolicyNumber = ''; offset = 0; refresh()"
+    >
+      <span>All vehicles</span>
+      <small>{{ policies.length }}</small>
+    </button>
+    @for (policy of policies; track policy.id) {
+      <button
+        type="button"
+        class="vehicle-chip"
+        [class.vehicle-chip-active]="selectedPolicyNumber === policy.policy_number"
+        (click)="selectedPolicyNumber = policy.policy_number; offset = 0; refresh()"
+      >
+        <span>{{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }}</span>
+        <small class="font-mono">{{ policy.vehicle_registration }}</small>
+      </button>
+    }
+  </section>
+}
 
 <section class="claims-section">
   <div class="section-heading">
     <div>
       <h2>Recent claims</h2>
-      <p>Open a claim to review its details and evidence.</p>
+      <p>Select any claim to inspect damage checks, timeline progress, and payout calculations.</p>
     </div>
-    <div class="filter-tabs" role="group" aria-label="Filter claims">
-      <button type="button" [class.filter-active]="filter === 'all'" (click)="setFilter('all')">
-        All
-      </button>
-      <button
-        type="button"
-        [class.filter-active]="filter === 'draft'"
-        (click)="setFilter('draft')"
-      >
-        Drafts
-      </button>
-      <button
-        type="button"
-        [class.filter-active]="filter === 'submitted'"
-        (click)="setFilter('submitted')"
-      >
-        Submitted
-      </button>
+    <div class="flex flex-wrap items-center gap-3">
+      @if (policies.length > 1) {
+        <select
+          aria-label="Filter by vehicle"
+          class="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 shadow-2xs"
+          [value]="selectedPolicyNumber"
+          (change)="setPolicyFilter($event)"
+        >
+          <option value="">All vehicles ({{ policies.length }})</option>
+          @for (policy of policies; track policy.id) {
+            <option [value]="policy.policy_number">
+              {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }} · {{ policy.vehicle_registration }} ({{ policy.policy_number }})
+            </option>
+          }
+        </select>
+      }
+      <div class="filter-tabs" role="group" aria-label="Filter claims">
+        <button type="button" [class.filter-active]="filter === 'all'" (click)="setFilter('all')">
+          All
+        </button>
+        <button
+          type="button"
+          [class.filter-active]="filter === 'draft'"
+          (click)="setFilter('draft')"
+        >
+          Drafts
+        </button>
+        <button
+          type="button"
+          [class.filter-active]="filter === 'submitted'"
+          (click)="setFilter('submitted')"
+        >
+          Submitted
+        </button>
+      </div>
     </div>
   </div>
 
@@ -82,15 +139,18 @@
       @for (claim of claims; track claim.id) {
         <a class="claim-row" [routerLink]="['/claims', claim.id]">
           <span class="claim-identity">
-            <span class="claim-symbol" aria-hidden="true">C</span>
+            <span class="claim-symbol" aria-hidden="true">#{{ claim.id }}</span>
             <span>
-              <strong>{{ claim.claim_number }}</strong>
+              <strong [title]="claim.claim_number">{{ shortClaimNumber(claim.claim_number) }}</strong>
               <small>Created {{ claim.created_at | date: 'mediumDate' }}</small>
             </span>
           </span>
           <span class="policy-cell">
-            <strong>{{ claim.policy_number }}</strong>
-            <small>Policy number</small>
+            <strong>{{ claim.policy.vehicle_year }} {{ claim.policy.vehicle_make }} {{ claim.policy.vehicle_model }}</strong>
+            <small>
+              <span class="plate-pill">{{ claim.policy.vehicle_registration }}</span>
+              · {{ claim.policy_number }}
+            </small>
           </span>
           <span class="date-cell">
             {{ claim.incident_at ? (claim.incident_at | date: 'mediumDate') : 'Not provided' }}
@@ -135,7 +195,7 @@
       <p>
         {{
           filter === 'all'
-            ? 'Start a draft, add a few details, and upload the evidence when you are ready.'
+            ? 'Start a draft, add vehicle photos and a garage estimate, and watch the live AI assessment run.'
             : 'Try another filter or start a new claim.'
         }}
       </p>

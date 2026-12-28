@@ -18,7 +18,7 @@ from app.workflow.openai_estimate_extraction import (
 from app.workflow.repair_costs import RepairCostCatalog
 from app.workflow.schemas import ClaimWorkflowInput
 
-_BASE_URL = "https://openai.generative.engine.capgemini.com/v1"
+_BASE_URL = "https://example.invalid/v1"
 _MODEL = "gemini-2.5-flash"
 
 

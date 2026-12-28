@@ -388,4 +388,4 @@ def test_fraud_analysis_retries_truncated_json_once(monkeypatch) -> None:
 
     assert result["status"] == "succeeded"
     assert result["anomaly_indicators"] == []
-    assert [request["max_tokens"] for request in requests] == [512, 1024]
+    assert [request["max_tokens"] for request in requests] == [1200, 2200]

@@ -1,6 +1,11 @@
 <div class="portal-layout">
   @if (navOpen) {
-    <button class="mobile-scrim" type="button" aria-label="Close navigation" (click)="closeNavigation()"></button>
+    <button
+      class="mobile-scrim"
+      type="button"
+      aria-label="Close navigation"
+      (click)="closeNavigation()"
+    ></button>
   }
 
   <aside class="sidebar" [class.sidebar-open]="navOpen">
@@ -8,11 +13,16 @@
       <span class="brand-mark" aria-hidden="true">
         <svg viewBox="0 0 40 40" fill="none">
           <path d="M7 23.5h26l-2.8-8.1a3 3 0 0 0-2.8-2H12.6a3 3 0 0 0-2.8 2L7 23.5Z" />
-          <path d="M5.5 23.5v7h4v-3h21v3h4v-7M12 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM28 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z" />
+          <path
+            d="M5.5 23.5v7h4v-3h21v3h4v-7M12 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM28 30.5a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"
+          />
           <path d="m15.2 19.3 3.1 3.1 6.7-7.1" />
         </svg>
       </span>
-      <span>Claimwise</span>
+      <span class="brand-copy">
+        <strong>Claimwise</strong>
+        <small>AI Claims Suite</small>
+      </span>
     </a>
 
     <div class="nav-caption">{{ isCustomer ? 'CUSTOMER WORKSPACE' : 'STAFF WORKSPACE' }}</div>
@@ -31,11 +41,47 @@
           </svg>
           <span>My claims</span>
         </a>
+        <a
+          class="nav-link"
+          routerLink="/policies"
+          routerLinkActive="nav-link-active"
+          (click)="closeNavigation()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M5 14h14l-1.8-5a2 2 0 0 0-1.9-1.3H8.7A2 2 0 0 0 6.8 9L5 14Z" />
+            <path d="M4 14v4h3v-2h10v2h3v-4" />
+          </svg>
+          <span>My vehicles</span>
+        </a>
         <a class="nav-link nav-link-new" routerLink="/claims/new" (click)="closeNavigation()">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M12 5v14M5 12h14" />
           </svg>
           <span>Start a claim</span>
+        </a>
+      } @else if (isAdmin) {
+        <a
+          class="nav-link"
+          routerLink="/analytics"
+          routerLinkActive="nav-link-active"
+          (click)="closeNavigation()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19h16M7 15v-4M12 15V7M17 15v-6" />
+          </svg>
+          <span>AI &amp; Ops Analytics</span>
+        </a>
+        <a
+          class="nav-link"
+          routerLink="/review-queue"
+          routerLinkActive="nav-link-active"
+          (click)="closeNavigation()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
+            <path d="M14 3.75v4h4M8.5 12h7M8.5 15.5h7" />
+          </svg>
+          <span>All claims</span>
         </a>
       } @else {
         <a
@@ -48,7 +94,18 @@
             <path d="M7 3.75h7l4 4v12.5H7a2 2 0 0 1-2-2v-12.5a2 2 0 0 1 2-2Z" />
             <path d="M14 3.75v4h4M8.5 12h7M8.5 15.5h7" />
           </svg>
-          <span>{{ roleLabel === 'Administrator' ? 'All claims' : 'Review queue' }}</span>
+          <span>Review queue</span>
+        </a>
+        <a
+          class="nav-link"
+          routerLink="/analytics"
+          routerLinkActive="nav-link-active"
+          (click)="closeNavigation()"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M4 19h16M7 15v-4M12 15V7M17 15v-6" />
+          </svg>
+          <span>AI &amp; Ops Analytics</span>
         </a>
       }
     </nav>
@@ -57,11 +114,17 @@
       <div class="help-card">
         <span class="help-dot"></span>
         <div>
-          <strong>Workspace ready</strong>
-          <span>Review claims, evidence, and policy status.</span>
+          <strong>{{ isCustomer ? 'Instant AI Assessment' : 'Decision Support Live' }}</strong>
+          <span>
+            {{
+              isCustomer
+                ? 'Track damage checks, repair estimates, and payout updates live.'
+                : 'Parallel agent telemetry, benchmark deltas, and ReAct briefs.'
+            }}
+          </span>
         </div>
       </div>
-      <div class="sidebar-meta">Claimwise · Claims Platform</div>
+      <div class="sidebar-meta">Claimwise · Intelligent Motor Claims</div>
     </div>
   </aside>
 
@@ -76,8 +139,13 @@
       >
         <span></span><span></span><span></span>
       </button>
-      <div class="topbar-label">{{ workspaceLabel }} <span>/</span> {{ isCustomer ? 'CLAIMS' : 'QUEUE' }}</div>
+      <div class="topbar-label">
+        <span class="topbar-workspace">{{ workspaceLabel }}</span>
+        <span class="topbar-sep">/</span>
+        <span>{{ isCustomer ? 'CLAIMS & GARAGE' : 'CASE TRIAGE' }}</span>
+      </div>
       <div class="account-menu">
+        <span class="role-badge">{{ roleLabel }}</span>
         <button
           mat-icon-button
           class="avatar-trigger"
@@ -97,12 +165,12 @@
       </div>
     </header>
 
-    <main class="page-content">
+    <main class="page-content cw-animate-in">
       <router-outlet />
     </main>
     <footer class="page-footer">
-      <span>Claimwise · Vehicle Claim Assessment</span>
-      <span>Secure claim workspace</span>
+      <span>Claimwise · Vehicle Claim Assessment Platform</span>
+      <span>Insurer-verified workflow · Real-time agent telemetry</span>
     </footer>
   </div>
 </div>

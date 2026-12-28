@@ -1477,3 +1477,43 @@ def test_settlement_applies_parts_depreciation_and_respects_override():
     assert override_settlement["recommended_payout"] == 17_500.0
 
 
+def test_photo_plate_mismatch_and_same_date_policy_claim_route_to_manual_review():
+    class PlateAndHistoryAgents(MockClaimAgents):
+        async def damage_assessment(self, state):
+            return {
+                "status": "succeeded",
+                "damaged_parts": ["BUMPER"],
+                "severity": "moderate",
+                "confidence": 0.92,
+                "observed_registration": "MH14CD5678",
+            }
+
+        async def claim_history(self, state):
+            return {
+                "status": "succeeded",
+                "prior_claim_count": 1,
+                "same_policy_prior_claim_count": 1,
+                "other_vehicles_prior_claim_count": 0,
+                "same_policy_open_claims": [
+                    {"claim_id": 12, "claim_number": "CLM-000012", "status": "under_review"}
+                ],
+                "same_incident_date_claims": [
+                    {"claim_id": 12, "claim_number": "CLM-000012", "status": "under_review"}
+                ],
+            }
+
+    graph = build_claim_graph(PlateAndHistoryAgents(), MemorySaver())
+    state = _workflow_input()
+    state.update({"vehicle_registration": "MH12AB1234"})
+    result = asyncio.run(graph.ainvoke(state, config=_config()))
+
+    assert result["route"] == "manual_review"
+    assert result["estimate_validation"]["vehicle_registration_conflict"] == {
+        "observed_registration": "MH14CD5678",
+        "insured_registration": "MH12AB1234",
+    }
+    assert any("MH14CD5678" in reason for reason in result["route_reasons"])
+    assert any("same incident date" in reason for reason in result["route_reasons"])
+
+
+

@@ -24,8 +24,15 @@ export class ShellComponent {
     return this.auth.currentUser()?.role === 'customer';
   }
 
+  get isAdmin(): boolean {
+    return this.auth.currentUser()?.role === 'admin';
+  }
+
   get homeLink(): string {
-    return this.isCustomer ? '/claims' : '/review-queue';
+    if (this.isCustomer) {
+      return '/claims';
+    }
+    return this.isAdmin ? '/analytics' : '/review-queue';
   }
 
   get workspaceLabel(): string {

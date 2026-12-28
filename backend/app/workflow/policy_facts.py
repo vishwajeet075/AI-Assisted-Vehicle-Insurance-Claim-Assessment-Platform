@@ -5,6 +5,10 @@ from decimal import Decimal
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from app.auth.ownership import (
+    PolicyOwnershipVerificationUnavailableError,
+    PolicyOwnershipVerifier,
+)
 from app.policies.verification import (
     CUSTOMER_CONFIRMED_POLICY_STATUS,
     is_independently_verified_policy,
@@ -30,6 +34,11 @@ class PolicyFacts:
     vehicle_year: int
     vehicle_registration: str
     allow_customer_confirmed_policy_demo: bool = False
+    insurer_flags: tuple[str, ...] = ()
+    insurer_clearance_reason: str | None = None
+    insurer_reference_id: str | None = None
+    insured_declared_value: Decimal | None = None
+    add_ons: tuple[str, ...] = ()
 
     @property
     def eligibility(self) -> tuple[bool, list[str]]:
@@ -59,10 +68,13 @@ class PolicyFacts:
             "standaloneowndamage",
         }:
             flags.append("own_damage_coverage_unconfirmed")
+        for extra_flag in self.insurer_flags:
+            if extra_flag not in flags:
+                flags.append(extra_flag)
         return not flags, flags
 
     def to_model_input(self) -> dict[str, object]:
-        return {
+        payload: dict[str, object] = {
             "policy_status": self.policy_status,
             "coverage_type": self.coverage_type,
             "start_date": self.start_date.isoformat(),
@@ -84,6 +96,17 @@ class PolicyFacts:
                 "year": self.vehicle_year,
             },
         }
+        if self.insurer_flags:
+            payload["insurer_clearance_flags"] = list(self.insurer_flags)
+        if self.insurer_clearance_reason:
+            payload["insurer_clearance_reason"] = self.insurer_clearance_reason
+        if self.insurer_reference_id:
+            payload["insurer_reference_id"] = self.insurer_reference_id
+        if self.insured_declared_value is not None:
+            payload["insured_declared_value_inr"] = str(self.insured_declared_value)
+        if self.add_ons:
+            payload["add_ons"] = list(self.add_ons)
+        return payload
 
 
 class ClaimPolicyFactsLoader:
@@ -92,9 +115,11 @@ class ClaimPolicyFactsLoader:
         session_factory: async_sessionmaker[AsyncSession],
         *,
         allow_customer_confirmed_policy_demo: bool = False,
+        insurer_verifier: PolicyOwnershipVerifier | None = None,
     ) -> None:
         self._session_factory = session_factory
         self._allow_customer_confirmed_policy_demo = allow_customer_confirmed_policy_demo
+        self._insurer_verifier = insurer_verifier
 
     async def load(self, state: ClaimState) -> PolicyFacts:
         try:
@@ -114,23 +139,93 @@ class ClaimPolicyFactsLoader:
                     if state["incident_at"]
                     else None
                 )
+                policy_status = policy.status
+                coverage_type = policy.coverage_type
+                start_date = policy.start_date
+                end_date = policy.end_date
+                coverage_limit = policy.coverage_limit
+                deductible = policy.deductible
+                zero_depreciation = policy.zero_dep
+                verification_status = policy.verification_status
+                insurer_flags: tuple[str, ...] = ()
+                insurer_clearance_reason: str | None = None
+                insurer_reference_id: str | None = None
+                insured_declared_value = getattr(policy, "insured_declared_value", None)
+                extras = getattr(policy, "extras_json", None) or {}
+                raw_add_ons = extras.get("add_ons") if isinstance(extras, dict) else ()
+                add_ons: tuple[str, ...] = tuple(
+                    str(item)
+                    for item in (raw_add_ons or ())
+                    if isinstance(item, str) and item.strip()
+                )
+
+                clearance_fn = getattr(self._insurer_verifier, "check_claim_clearance", None)
+                if callable(clearance_fn):
+                    try:
+                        clearance = await clearance_fn(
+                            policy_number=policy.policy_number,
+                            incident_date=incident_date.isoformat() if incident_date else None,
+                            vehicle_registration=policy.vehicle_registration,
+                        )
+                    except PolicyOwnershipVerificationUnavailableError as error:
+                        raise AgentExecutionError(
+                            "insurer_verification_unavailable",
+                            error.message,
+                            retryable=True,
+                        ) from error
+
+                    insurer_flags = tuple(clearance.flags)
+                    insurer_clearance_reason = clearance.rejection_reason
+                    insurer_reference_id = clearance.insurer_reference_id
+                    if clearance.verification_status:
+                        verification_status = clearance.verification_status
+                    if isinstance(clearance.authoritative_policy, dict):
+                        auth_policy = clearance.authoritative_policy
+                        policy_status = str(auth_policy.get("status") or policy_status)
+                        coverage_type = str(auth_policy.get("coverage_type") or coverage_type)
+                        if auth_policy.get("start_date"):
+                            start_date = date.fromisoformat(str(auth_policy["start_date"]))
+                        if auth_policy.get("end_date"):
+                            end_date = date.fromisoformat(str(auth_policy["end_date"]))
+                        if auth_policy.get("coverage_limit") is not None:
+                            coverage_limit = Decimal(str(auth_policy["coverage_limit"]))
+                        if auth_policy.get("deductible") is not None:
+                            deductible = Decimal(str(auth_policy["deductible"]))
+                        if auth_policy.get("zero_depreciation") is not None:
+                            zero_depreciation = bool(auth_policy["zero_depreciation"])
+                        if auth_policy.get("insured_declared_value") is not None:
+                            insured_declared_value = Decimal(
+                                str(auth_policy["insured_declared_value"])
+                            )
+                        if isinstance(auth_policy.get("add_ons"), list):
+                            add_ons = tuple(
+                                str(item)
+                                for item in auth_policy["add_ons"]
+                                if isinstance(item, str) and item.strip()
+                            )
+
                 return PolicyFacts(
-                    policy_status=policy.status,
-                    coverage_type=policy.coverage_type,
-                    start_date=policy.start_date,
-                    end_date=policy.end_date,
+                    policy_status=policy_status,
+                    coverage_type=coverage_type,
+                    start_date=start_date,
+                    end_date=end_date,
                     incident_date=incident_date,
-                    coverage_limit=policy.coverage_limit,
-                    deductible=policy.deductible,
-                    verification_status=policy.verification_status,
-                    allow_customer_confirmed_policy_demo=(
-                        self._allow_customer_confirmed_policy_demo
-                    ),
-                    zero_depreciation=policy.zero_dep,
+                    coverage_limit=coverage_limit,
+                    deductible=deductible,
+                    verification_status=verification_status,
+                    zero_depreciation=zero_depreciation,
                     vehicle_make=policy.vehicle_make,
                     vehicle_model=policy.vehicle_model,
                     vehicle_year=policy.vehicle_year,
                     vehicle_registration=policy.vehicle_registration,
+                    allow_customer_confirmed_policy_demo=(
+                        self._allow_customer_confirmed_policy_demo
+                    ),
+                    insurer_flags=insurer_flags,
+                    insurer_clearance_reason=insurer_clearance_reason,
+                    insurer_reference_id=insurer_reference_id,
+                    insured_declared_value=insured_declared_value,
+                    add_ons=add_ons,
                 )
         except SQLAlchemyError as error:
             raise AgentExecutionError(

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     jwt_secret: SecretStr | None = None
     llm_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
-    llm_base_url: str = "https://openai.generative.engine.capgemini.com/v1"
+    llm_base_url: str = "https://api.openai.com/v1"
     claim_intake_model: str = "gemini-2.5-flash"
     damage_assessment_model: str = "qwen.qwen3-vl-235b-a22b"
     policy_extraction_model: str = "gemini-2.5-flash-lite"
@@ -33,12 +33,29 @@ class Settings(BaseSettings):
     estimate_validation_model: str = "claude-sonnet-5"
     market_estimation_model: str = "claude-sonnet-5"
     fraud_analysis_model: str = "claude-sonnet-5"
+    investigator_model: str = "claude-sonnet-5"
     agent_trace_enabled: bool = False
     jwt_issuer: str = "vehicle-claim-assessment-api"
     jwt_audience: str = "vehicle-claim-assessment-client"
     jwt_expiration_minutes: int = Field(default=30, gt=0, le=1440)
     evidence_storage_path: Path = BACKEND_ROOT / "data" / "evidence"
     cors_allowed_origins: str = "http://localhost:4200,http://127.0.0.1:4200"
+    insurer_api_base_url: str | None = None
+    insurer_api_key: SecretStr | None = None
+    strict_policy_verification: bool = False
+
+    @field_validator("insurer_api_base_url")
+    @classmethod
+    def validate_insurer_api_base_url(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = value.strip().rstrip("/")
+        if not stripped:
+            return None
+        parsed = urlsplit(stripped)
+        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+            raise ValueError("APP_INSURER_API_BASE_URL must be a valid HTTP(S) URL.")
+        return stripped
 
     @field_validator("database_url")
     @classmethod

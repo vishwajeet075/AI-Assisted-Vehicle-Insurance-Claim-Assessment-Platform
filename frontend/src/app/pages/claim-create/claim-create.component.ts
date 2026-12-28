@@ -7,7 +7,7 @@ import {
   ValidationErrors,
   Validators
 } from '@angular/forms';
-import { Router, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { MatButtonModule } from '@angular/material/button';
 import { MatFormFieldModule } from '@angular/material/form-field';
 import { MatInputModule } from '@angular/material/input';
@@ -50,6 +50,7 @@ function notAfterToday(control: AbstractControl<string>): ValidationErrors | nul
 export class ClaimCreateComponent implements OnInit {
   private readonly formBuilder = inject(FormBuilder);
   private readonly api = inject(ClaimApiService);
+  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
 
   readonly maxIncidentDate = localDateString(new Date());
@@ -66,6 +67,34 @@ export class ClaimCreateComponent implements OnInit {
   errorMessage = '';
   policyError = '';
 
+  readonly scenarioTemplates: Array<{ label: string; text: string }> = [
+    {
+      label: 'Front bumper & headlight impact',
+      text: 'Front-end collision at an urban intersection causing damage to the front bumper, grille, hood, and headlight assembly.'
+    },
+    {
+      label: 'Rear-end collision',
+      text: 'Rear-end collision at a traffic signal damaging the rear bumper, tailgate/trunk lid, rear windshield, and taillight assembly.'
+    },
+    {
+      label: 'Side fender & mirror scrape',
+      text: 'Side-swipe impact along a narrow road scratching and denting the front fender, side door, and damaging the side mirror.'
+    },
+    {
+      label: 'Monsoon / waterlogged road',
+      text: 'Heavy rainfall flooded road crossing caused water ingress around the front lower bumper, grille, and radiator assembly.'
+    }
+  ];
+
+  selectVehicle(policyNumber: string): void {
+    this.form.controls.policyNumber.setValue(policyNumber);
+  }
+
+  applyScenario(text: string): void {
+    this.form.controls.description.setValue(text);
+    this.form.controls.description.markAsDirty();
+  }
+
   get selectedPolicy(): Policy | undefined {
     return this.policies.find(
       (policy) => policy.policy_number === this.form.controls.policyNumber.value
@@ -73,10 +102,18 @@ export class ClaimCreateComponent implements OnInit {
   }
 
   ngOnInit(): void {
+    const requestedPolicy = this.route.snapshot.queryParamMap.get('policy')?.trim().toUpperCase();
     this.api.listPolicies().subscribe({
       next: (policies) => {
-        this.policies = policies;
-        const preferred = policies.find((policy) => policy.status === 'active') ?? policies[0];
+        this.policies = [...policies].sort((a, b) => {
+          const activeDiff = Number(b.status === 'active') - Number(a.status === 'active');
+          return activeDiff !== 0 ? activeDiff : a.id - b.id;
+        });
+        const requested = requestedPolicy
+          ? this.policies.find((policy) => policy.policy_number === requestedPolicy)
+          : undefined;
+        const preferred =
+          requested ?? this.policies.find((policy) => policy.status === 'active') ?? this.policies[0];
         if (preferred) {
           this.form.controls.policyNumber.setValue(preferred.policy_number);
         }

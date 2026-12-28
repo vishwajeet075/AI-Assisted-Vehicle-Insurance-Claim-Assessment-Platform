@@ -6,7 +6,20 @@ from typing import Any
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.db.models import ClaimHistory, Policy, RepairPriceReference, User
+from app.db.models import (
+    CatalogPriceEntry,
+    ClaimHistory,
+    Policy,
+    RepairPriceReference,
+    RepairTaxonomy,
+    User,
+    VehicleCatalog,
+)
+from app.db.repair_catalog_seed import (
+    CATALOG_PRICE_ENTRIES,
+    REPAIR_TAXONOMY_ENTRIES,
+    VEHICLE_CATALOG_ENTRIES,
+)
 from app.db.repair_price_seed import (
     REPAIR_PRICE_REFERENCES,
     RETIRED_REPAIR_PRICE_VERSIONS,
@@ -99,6 +112,70 @@ async def seed_database(
                 "reference_key",
                 reference_data["reference_key"],
                 reference_data,
+            )
+
+        vehicle_ids: dict[tuple[str, str], int] = {}
+        for vehicle_data in VEHICLE_CATALOG_ENTRIES:
+            existing_vehicle = await session.scalar(
+                select(VehicleCatalog).where(
+                    VehicleCatalog.make == vehicle_data["make"],
+                    VehicleCatalog.model == vehicle_data["model"],
+                    VehicleCatalog.year_from == vehicle_data["year_from"],
+                    VehicleCatalog.year_to == vehicle_data["year_to"],
+                )
+            )
+            if existing_vehicle is None:
+                existing_vehicle = VehicleCatalog(**vehicle_data)
+                session.add(existing_vehicle)
+                await session.flush()
+            else:
+                for field, value in vehicle_data.items():
+                    setattr(existing_vehicle, field, value)
+            vehicle_ids[(vehicle_data["make"], vehicle_data["model"])] = existing_vehicle.id
+
+        taxonomy_ids: dict[str, int] = {}
+        for tax_data in REPAIR_TAXONOMY_ENTRIES:
+            tax_obj = await _upsert(
+                session,
+                RepairTaxonomy,
+                "scope_key",
+                tax_data["scope_key"],
+                tax_data,
+            )
+            await session.flush()
+            taxonomy_ids[tax_data["scope_key"]] = tax_obj.id
+
+        for entry_data in CATALOG_PRICE_ENTRIES:
+            payload = {
+                "entry_key": entry_data["entry_key"],
+                "taxonomy_id": taxonomy_ids[entry_data["scope_key"]],
+                "vehicle_catalog_id": (
+                    vehicle_ids[entry_data["vehicle_key"]]
+                    if entry_data["vehicle_key"] is not None
+                    else None
+                ),
+                "vehicle_class": entry_data["vehicle_class"],
+                "variant_scope": entry_data["variant_scope"],
+                "price_basis": entry_data["price_basis"],
+                "minimum_amount": entry_data["minimum_amount"],
+                "maximum_amount": entry_data["maximum_amount"],
+                "currency": entry_data["currency"],
+                "region": entry_data["region"],
+                "unit": entry_data["unit"],
+                "gst_rate_pct": entry_data["gst_rate_pct"],
+                "source_title": entry_data["source_title"],
+                "source_url": entry_data["source_url"],
+                "source_observed_at": entry_data["source_observed_at"],
+                "reference_origin": entry_data["reference_origin"],
+                "catalog_version": entry_data["catalog_version"],
+                "active": entry_data["active"],
+            }
+            await _upsert(
+                session,
+                CatalogPriceEntry,
+                "entry_key",
+                payload["entry_key"],
+                payload,
             )
 
         for history_data in HISTORY:

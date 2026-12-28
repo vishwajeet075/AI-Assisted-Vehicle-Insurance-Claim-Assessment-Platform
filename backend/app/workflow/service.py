@@ -77,7 +77,7 @@ class WorkflowExecutionService:
         self._evidence = EvidenceRepository(session)
         self._runs = WorkflowRunRepository(session)
 
-    async def start(self, claim: Claim) -> WorkflowRun:
+    async def prepare_start(self, claim: Claim) -> tuple[WorkflowRun, ClaimState]:
         run_id = str(uuid4())
         thread_id = f"claim-{claim.id}-{run_id}"
         initial_state = await self._build_initial_state(claim, run_id, thread_id)
@@ -102,8 +102,25 @@ class WorkflowExecutionService:
             await self._session.rollback()
             logger.exception("Could not persist workflow run metadata for claim %s.", claim.id)
             raise WorkflowPersistenceError from error
+        return run, initial_state
 
-        return await self._execute(run, initial_state)
+    async def run_prepared(
+        self,
+        run: WorkflowRun,
+        initial_state: ClaimState,
+        *,
+        restore_on_error: bool = False,
+    ) -> WorkflowRun:
+        try:
+            return await self._execute(run, initial_state)
+        except (WorkflowExecutionError, WorkflowPersistenceError):
+            if restore_on_error:
+                await self._restore_retryable_claim(run.claim_id)
+            raise
+
+    async def start(self, claim: Claim) -> WorkflowRun:
+        run, initial_state = await self.prepare_start(claim)
+        return await self.run_prepared(run, initial_state)
 
     async def get_latest(self, claim_id: int) -> WorkflowRun:
         run = await self._runs.get_latest_for_claim(claim_id)
@@ -151,6 +168,7 @@ class WorkflowExecutionService:
                 summary = run.assessment_summary or {}
                 policy = summary.get("policy", {})
                 estimate = summary.get("estimate", {})
+                fraud_block = summary.get("fraud", {})
                 if (
                     not isinstance(policy, dict)
                     or not isinstance(estimate, dict)
@@ -160,6 +178,20 @@ class WorkflowExecutionService:
                     or estimate.get("reported_amount") is None
                 ):
                     raise AssessmentApprovalBlockedError
+                eligibility = (
+                    fraud_block.get("approval_eligibility")
+                    if isinstance(fraud_block, dict)
+                    else None
+                )
+                if (
+                    isinstance(eligibility, dict)
+                    and eligibility.get("status") == "blocked"
+                    and run.route != "fraud_cleared_review"
+                ):
+                    reasons_text = "; ".join(
+                        str(item) for item in (eligibility.get("blocking_reasons") or [])
+                    )
+                    raise AssessmentApprovalBlockedError(reasons_text)
                 if (
                     request.approved_amount_override is not None
                     and request.approved_amount_override > float(estimate["reported_amount"])
@@ -195,9 +227,22 @@ class WorkflowExecutionService:
 
         return await self._update_from_state(run, result)
 
-    async def retry_failed(self, claim_id: int) -> WorkflowRun:
+    @staticmethod
+    def _is_retryable_run(run: WorkflowRun) -> bool:
+        if run.status in {"failed", "failed_validation"} and run.route is None:
+            return True
+        if run.status != "review_required" or not isinstance(run.assessment_summary, dict):
+            return False
+        summary = run.assessment_summary
+        for key in ("policy", "damage", "estimate", "fraud", "investigation"):
+            block = summary.get(key)
+            if isinstance(block, dict) and block.get("status") in {"failed", "degraded"}:
+                return True
+        return False
+
+    async def prepare_retry_failed(self, claim_id: int) -> tuple[WorkflowRun, ClaimState]:
         run = await self.get_latest(claim_id)
-        if run.status not in {"failed", "failed_validation"} or run.route is not None:
+        if not self._is_retryable_run(run):
             raise AssessmentNotRetryableError
 
         result = await self._session.execute(
@@ -224,10 +269,14 @@ class WorkflowExecutionService:
             raise WorkflowPersistenceError from error
 
         try:
-            return await self.start(claim)
+            return await self.prepare_start(claim)
         except (WorkflowExecutionError, WorkflowPersistenceError):
             await self._restore_retryable_claim(claim_id)
             raise
+
+    async def retry_failed(self, claim_id: int) -> WorkflowRun:
+        run, initial_state = await self.prepare_retry_failed(claim_id)
+        return await self.run_prepared(run, initial_state, restore_on_error=True)
 
     async def _restore_retryable_claim(self, claim_id: int) -> None:
         try:
@@ -483,6 +532,10 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                 "deductible",
                 "zero_depreciation",
                 "behavior_flags",
+                "insured_declared_value",
+                "add_ons",
+                "insurer_clearance_flags",
+                "insurer_reference_id",
                 "coverage_summary",
                 "summary_status",
                 "summary_warning",
@@ -498,11 +551,26 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                 "impact_zones",
                 "observed_vehicle_class",
                 "image_quality",
+                "observed_registration",
+                "photo_authenticity",
+                "authenticity_cues",
             ),
         ),
         "claim_history": result_for(
             "claim_history",
-            ("prior_claim_count", "prior_fraud_confirmed_count", "reused_evidence_matches"),
+            (
+                "prior_claim_count",
+                "prior_fraud_confirmed_count",
+                "same_policy_prior_claim_count",
+                "other_vehicles_prior_claim_count",
+                "same_policy_open_claims",
+                "same_incident_date_claims",
+                "reused_evidence_matches",
+                "perceptually_similar_evidence",
+                "cross_account_vehicle_claims",
+                "prior_claimed_parts",
+                "evidence_forensics",
+            ),
         ),
         "estimate": {
             **result_for(
@@ -511,6 +579,7 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                     "comparison_status",
                     "reported_amount",
                     "variance_score",
+                    "midpoint_deviation_pct",
                     "comparison_note",
                     "market_range_position",
                     "evidence_coverage",
@@ -522,8 +591,15 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                     "image_comparison_status",
                     "uncovered_market_scopes",
                     "line_comparisons",
+                    "tax_validation",
+                    "constructive_total_loss_risk",
+                    "policy_exclusion_warnings",
+                    "cited_policy_clauses",
+                    "garage_verification",
+                    "evidence_reconciliation",
                     "document_vehicle_conflict",
                     "vehicle_class_conflict",
+                    "vehicle_registration_conflict",
                     "timeline_conflicts",
                     "partial_reference_overrun",
                     "summary",
@@ -543,7 +619,16 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
         "fraud": {
             **result_for(
                 "fraud_result",
-                ("score", "category", "components", "evidence_risk_signals"),
+                (
+                    "score",
+                    "base_score",
+                    "risk_floor",
+                    "category",
+                    "components",
+                    "evidence_risk_signals",
+                    "risk_floor_triggers",
+                    "approval_eligibility",
+                ),
             ),
             "anomaly_indicators": anomaly_indicators,
             "analysis_summary": (
@@ -554,10 +639,21 @@ def _build_assessment_summary(state: dict[str, object]) -> dict[str, object]:
                 "Policy flags and image confidence route for review without adding fraud points."
             ),
         },
+        "investigation": result_for(
+            "investigation_result",
+            (
+                "triggered_by",
+                "executive_brief",
+                "key_findings",
+                "recommended_actions",
+                "tool_trace",
+            ),
+        ),
         "settlement": result_for(
             "settlement_result",
             (
                 "parts_depreciation",
+                "excluded_consumables",
                 "zero_depreciation_applied",
                 "approved_amount_override",
                 "settlement_notes",

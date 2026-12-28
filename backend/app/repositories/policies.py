@@ -1,7 +1,7 @@
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import Policy
+from app.db.models import Claim, Policy
 
 
 class PolicyRepository:
@@ -30,3 +30,14 @@ class PolicyRepository:
             select(Policy).where(Policy.customer_id == customer_id).order_by(Policy.id)
         )
         return list(result.scalars().all())
+
+    async def open_claim_counts_for_customer(self, customer_id: int) -> dict[int, int]:
+        rows = await self._session.execute(
+            select(Claim.policy_id, func.count(Claim.id))
+            .where(
+                Claim.customer_id == customer_id,
+                Claim.status.in_(("draft", "processing", "under_review", "action_required")),
+            )
+            .group_by(Claim.policy_id)
+        )
+        return {int(policy_id): int(count) for policy_id, count in rows.all()}

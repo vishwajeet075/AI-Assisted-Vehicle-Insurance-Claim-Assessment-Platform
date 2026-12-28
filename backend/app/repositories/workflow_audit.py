@@ -258,6 +258,14 @@ class WorkflowAuditRepository:
         )
         return list(result.scalars().all())
 
+    async def list_agent_executions(self, workflow_run_id: str) -> list[AgentExecutionLog]:
+        result = await self._session.execute(
+            select(AgentExecutionLog)
+            .where(AgentExecutionLog.workflow_run_id == workflow_run_id)
+            .order_by(AgentExecutionLog.started_at, AgentExecutionLog.id)
+        )
+        return list(result.scalars().all())
+
     async def list_reviews(self, workflow_run_id: str) -> list[ClaimReview]:
         result = await self._session.execute(
             select(ClaimReview)

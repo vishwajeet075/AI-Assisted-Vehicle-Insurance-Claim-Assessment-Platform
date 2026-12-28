@@ -9,11 +9,12 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, f
 from app.workflow.agents import AgentExecutionError
 from app.workflow.model_output import unwrap_json_fence
 from app.workflow.parts import canonical_part_key
+from app.workflow.prompt_safety import wrap_untrusted_text
 from app.workflow.state import ClaimState, FraudAnalysisResult
 from app.workflow.tracing import provider_error_details, trace_agent_event
 
 _REQUEST_TIMEOUT_SECONDS = 30
-_OUTPUT_TOKEN_BUDGETS = (512, 1024)
+_OUTPUT_TOKEN_BUDGETS = (1200, 2200)
 
 _SYSTEM_INSTRUCTION = """
 Analyze the supplied claim facts only for cross-evidence inconsistencies. Do
@@ -36,11 +37,21 @@ that item was damaged or involved. When unsure, return no document anomaly.
 Only flag a directional front/rear or left/right conflict as
 description_damage_mismatch when damage.impact_zones is supplied and explicitly
 contradicts the impact side reported in the description.
+If vehicle_identity_conflicts (document_vehicle_conflict, vehicle_class_conflict,
+or vehicle_registration_conflict), reused_evidence_matches,
+perceptually_similar_evidence, or evidence_reconciliation.overall_authenticity in
+("blocked_synthetic_or_duplicate", "suspicious_requires_verification") are
+present, you MUST include other_evidence_mismatch in anomaly_indicators and
+explain those exact conflicts in summary — never claim no cross-evidence
+inconsistencies exist. Do NOT treat unverified_gallery_provenance or
+photo_exif_stripped alone as an anomaly or other_evidence_mismatch; missing EXIF
+on a gallery/messaging upload is routine review context, not a fraud anomaly.
+Keep summary concise (2-4 sentences).
 """.strip()
 
 
 class _FraudAnalysisOutput(BaseModel):
-    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    model_config = ConfigDict(extra="ignore", str_strip_whitespace=True)
 
     anomaly_indicators: list[
         Literal[
@@ -49,8 +60,8 @@ class _FraudAnalysisOutput(BaseModel):
             "incident_timeline_mismatch",
             "other_evidence_mismatch",
         ]
-    ] = Field(max_length=8)
-    summary: str = Field(min_length=10, max_length=1200)
+    ] = Field(default_factory=list, max_length=8)
+    summary: str = Field(min_length=10, max_length=2000)
 
     @field_validator("anomaly_indicators", mode="before")
     @classmethod
@@ -80,10 +91,25 @@ class _FraudAnalysisOutput(BaseModel):
                 key = " ".join(item.casefold().replace("_", " ").replace("-", " ").split())
                 if key in {"none", "no anomaly", "no anomalies", "no mismatch"}:
                     continue
-                normalized.append(aliases.get(key, item.casefold().strip().replace(" ", "_")))
-            else:
-                normalized.append(item)
+                mapped = aliases.get(key, item.casefold().strip().replace(" ", "_"))
+                if mapped not in normalized:
+                    normalized.append(mapped)
         return normalized
+
+
+def _parse_fraud_output(raw_content: str) -> _FraudAnalysisOutput:
+    unwrapped = unwrap_json_fence(raw_content)
+    try:
+        data = json.loads(unwrapped)
+    except json.JSONDecodeError:
+        start = unwrapped.find("{")
+        end = unwrapped.rfind("}")
+        if start == -1 or end <= start:
+            raise
+        data = json.loads(unwrapped[start : end + 1])
+    if isinstance(data, dict) and isinstance(data.get("summary"), str):
+        data["summary"] = data["summary"].strip()[:2000]
+    return _FraudAnalysisOutput.model_validate(data)
 
 
 class OpenAICompatibleFraudAnalysisAgent:
@@ -134,16 +160,34 @@ class OpenAICompatibleFraudAnalysisAgent:
         ][:50]
         model_input = {
             "incident_at": state.get("incident_at"),
-            "incident_description": state.get("intake_result", {}).get(
-                "normalized_description",
-                state["description"],
+            "incident_description": wrap_untrusted_text(
+                "incident_description",
+                str(
+                    state.get("intake_result", {}).get(
+                        "normalized_description",
+                        state["description"],
+                    )
+                ),
             ),
+            "insured_vehicle": {
+                "make": state.get("vehicle_make"),
+                "model": state.get("vehicle_model"),
+                "year": state.get("vehicle_year"),
+                "registration": state.get("vehicle_registration"),
+            },
             "policy": {
                 "eligible": state.get("policy_result", {}).get("eligible"),
                 "behavior_flags": state.get("policy_result", {}).get("behavior_flags", []),
             },
             "damage": state.get("damage_result"),
             "garage_estimate_items": repair_items,
+            "vehicle_identity_conflicts": {
+                "document_vehicle_conflict": estimate.get("document_vehicle_conflict"),
+                "vehicle_class_conflict": estimate.get("vehicle_class_conflict"),
+                "vehicle_registration_conflict": estimate.get("vehicle_registration_conflict"),
+            },
+            "evidence_reconciliation": estimate.get("evidence_reconciliation"),
+            "garage_verification": estimate.get("garage_verification"),
             "estimate_dates": {
                 "estimate_date": extraction.get("estimate_date"),
                 "document_incident_date": extraction.get("document_incident_date"),
@@ -193,8 +237,8 @@ class OpenAICompatibleFraudAnalysisAgent:
                 finish_reason = (
                     getattr(choice, "finish_reason", None) if choice is not None else None
                 )
-                if not isinstance(content, str) or not content:
-                    if finish_reason == "length" and attempt == 0:
+                if not isinstance(content, str) or not content.strip():
+                    if attempt == 0:
                         trace_agent_event(
                             enabled=self._trace_enabled,
                             agent="fraud_analysis",
@@ -214,20 +258,34 @@ class OpenAICompatibleFraudAnalysisAgent:
                         retryable=True,
                     )
                 try:
-                    parsed = _FraudAnalysisOutput.model_validate_json(unwrap_json_fence(content))
+                    parsed = _parse_fraud_output(content)
                     break
-                except ValidationError as error:
-                    if finish_reason == "length" and attempt == 0:
+                except (ValidationError, json.JSONDecodeError) as error:
+                    if attempt == 0:
                         trace_agent_event(
                             enabled=self._trace_enabled,
                             agent="fraud_analysis",
                             model=self.model,
-                            event="truncated_response_retry",
+                            event="self_repair_retry",
                             payload={
                                 "attempt": attempt + 1,
+                                "finish_reason": finish_reason,
                                 "next_max_tokens": _OUTPUT_TOKEN_BUDGETS[1],
                             },
                         )
+                        messages = [
+                            *messages,
+                            {"role": "assistant", "content": content[:600]},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "Your previous response was invalid or truncated. Reply ONLY "
+                                    "with a valid raw JSON object containing keys "
+                                    '"anomaly_indicators" (array of allowed enum strings) and '
+                                    '"summary" (2-4 concise sentences).'
+                                ),
+                            },
+                        ]
                         continue
                     trace_agent_event(
                         enabled=self._trace_enabled,
@@ -259,6 +317,8 @@ class OpenAICompatibleFraudAnalysisAgent:
                         "the required schema.",
                         retryable=finish_reason == "length",
                     ) from error
+        except AgentExecutionError:
+            raise
         except (APITimeoutError, TimeoutError) as error:
             raise AgentExecutionError(
                 "llm_request_timeout",

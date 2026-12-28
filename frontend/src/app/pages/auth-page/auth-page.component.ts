@@ -208,7 +208,11 @@ export class AuthPageComponent {
       next: (profile) => {
         this.busy = false;
         void this.router.navigateByUrl(
-          profile.role === 'customer' ? '/claims' : '/review-queue'
+          profile.role === 'customer'
+            ? '/claims'
+            : profile.role === 'admin'
+              ? '/analytics'
+              : '/review-queue'
         );
       },
       error: (error: unknown) => {

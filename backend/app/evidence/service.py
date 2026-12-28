@@ -7,6 +7,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.claims.schemas import ClaimStatus
 from app.claims.service import ClaimNotFoundError, ClaimPersistenceError, ClaimService
 from app.db.models import Claim, ClaimDocument, ClaimImage, User
+from app.evidence.forensics import extract_document_forensics, extract_image_forensics
+from app.evidence.perceptual import compute_image_dhash
 from app.evidence.schemas import DocumentType
 from app.evidence.storage import LocalEvidenceStorage
 from app.evidence.validation import ValidatedEvidence
@@ -56,6 +58,7 @@ class EvidenceService:
         claim_id: int,
         customer_id: int,
         upload: ValidatedEvidence,
+        capture_source: str = "gallery_upload",
     ) -> ClaimImage:
         claim = await self._uploadable_claim(claim_id, customer_id)
         sha256 = hashlib.sha256(upload.content).hexdigest()
@@ -68,6 +71,12 @@ class EvidenceService:
             object_key=object_key,
             mime_type=upload.mime_type,
             sha256=sha256,
+            perceptual_hash=compute_image_dhash(upload.content),
+            forensics_metadata=extract_image_forensics(
+                upload.content,
+                upload.mime_type,
+                capture_source=capture_source,
+            ),
             size_bytes=upload.size_bytes,
             quality_status="pending",
         )
@@ -97,6 +106,7 @@ class EvidenceService:
             document_type=document_type.value,
             mime_type=upload.mime_type,
             sha256=sha256,
+            forensics_metadata=extract_document_forensics(upload.content, upload.mime_type),
             size_bytes=upload.size_bytes,
             parse_status="pending",
         )

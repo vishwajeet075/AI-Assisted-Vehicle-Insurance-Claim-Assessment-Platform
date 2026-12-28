@@ -3,17 +3,22 @@ import { Injectable, inject } from '@angular/core';
 import { Observable } from 'rxjs';
 import { environment } from '../../environments/environment';
 import {
+  AnalyticsOverview,
+  AssessmentProgress,
+  CaseCopilotResponse,
   Claim,
   ClaimAssessment,
   ClaimCreateRequest,
   ClaimEvidence,
   ClaimPage,
   ClaimStatus,
+  CopilotTurnItem,
   DemoVehicleProfile,
   DocumentEvidence,
   DocumentType,
   ImageEvidence,
   Policy,
+  PolicyExtractionResponse,
   AssessmentReviewDecision,
   ReviewQueuePage,
   ReviewQueueBucket
@@ -27,11 +32,15 @@ export class ClaimApiService {
   listClaims(
     offset = 0,
     limit = 20,
-    status?: ClaimStatus
+    status?: ClaimStatus,
+    policyNumber?: string
   ): Observable<ClaimPage> {
     let params = new HttpParams().set('offset', offset).set('limit', limit);
     if (status) {
       params = params.set('status', status);
+    }
+    if (policyNumber) {
+      params = params.set('policy_number', policyNumber);
     }
     return this.http.get<ClaimPage>(`${this.apiUrl}/claims`, { params });
   }
@@ -42,6 +51,37 @@ export class ClaimApiService {
 
   getClaimAssessment(claimId: number): Observable<ClaimAssessment> {
     return this.http.get<ClaimAssessment>(`${this.apiUrl}/claims/${claimId}/assessment`);
+  }
+
+  getClaimAssessmentProgress(claimId: number): Observable<AssessmentProgress> {
+    return this.http.get<AssessmentProgress>(
+      `${this.apiUrl}/claims/${claimId}/assessment/progress`
+    );
+  }
+
+  getAnalyticsOverview(days: number | null = 30): Observable<AnalyticsOverview> {
+    let params = new HttpParams();
+    if (days !== null) {
+      params = params.set('days', days);
+    }
+    return this.http.get<AnalyticsOverview>(`${this.apiUrl}/analytics/overview`, { params });
+  }
+
+  downloadSettlementAdvicePdf(claimId: number): Observable<Blob> {
+    return this.http.get(`${this.apiUrl}/claims/${claimId}/settlement/advice.pdf`, {
+      responseType: 'blob'
+    });
+  }
+
+  askCaseCopilot(
+    claimId: number,
+    question: string,
+    history: CopilotTurnItem[] = []
+  ): Observable<CaseCopilotResponse> {
+    return this.http.post<CaseCopilotResponse>(`${this.apiUrl}/claims/${claimId}/copilot`, {
+      question,
+      history
+    });
   }
 
   reviewClaimAssessment(
@@ -64,10 +104,12 @@ export class ClaimApiService {
     );
   }
 
-  retryClaimAssessment(claimId: number): Observable<ClaimAssessment> {
+  retryClaimAssessment(claimId: number, asyncMode = true): Observable<ClaimAssessment> {
+    const params = asyncMode ? new HttpParams().set('async_mode', 'true') : undefined;
     return this.http.post<ClaimAssessment>(
       `${this.apiUrl}/claims/${claimId}/assessment/retry`,
-      null
+      null,
+      { params }
     );
   }
 
@@ -87,12 +129,14 @@ export class ClaimApiService {
     return this.http.post<Claim>(`${this.apiUrl}/claims`, request);
   }
 
-  submitClaim(claimId: number): Observable<Claim> {
-    return this.http.post<Claim>(`${this.apiUrl}/claims/${claimId}/submit`, null);
+  submitClaim(claimId: number, asyncMode = true): Observable<Claim> {
+    const params = asyncMode ? new HttpParams().set('async_mode', 'true') : undefined;
+    return this.http.post<Claim>(`${this.apiUrl}/claims/${claimId}/submit`, null, { params });
   }
 
-  resubmitClaim(claimId: number): Observable<Claim> {
-    return this.http.post<Claim>(`${this.apiUrl}/claims/${claimId}/resubmit`, null);
+  resubmitClaim(claimId: number, asyncMode = true): Observable<Claim> {
+    const params = asyncMode ? new HttpParams().set('async_mode', 'true') : undefined;
+    return this.http.post<Claim>(`${this.apiUrl}/claims/${claimId}/resubmit`, null, { params });
   }
 
   deleteClaim(claimId: number): Observable<void> {
@@ -103,6 +147,25 @@ export class ClaimApiService {
     return this.http.get<Policy[]>(`${this.apiUrl}/policies/mine`);
   }
 
+  extractPolicy(file: File): Observable<PolicyExtractionResponse> {
+    const body = new FormData();
+    body.append('file', file);
+    return this.http.post<PolicyExtractionResponse>(
+      `${this.apiUrl}/policies/extract`,
+      body
+    );
+  }
+
+  addPolicy(
+    policyDocumentId: number,
+    confirmedPolicy: Record<string, unknown>
+  ): Observable<Policy> {
+    return this.http.post<Policy>(`${this.apiUrl}/policies`, {
+      policy_document_id: policyDocumentId,
+      confirmed_policy: confirmedPolicy
+    });
+  }
+
   listDemoVehicles(): Observable<DemoVehicleProfile[]> {
     return this.http.get<DemoVehicleProfile[]>(`${this.apiUrl}/policies/demo-vehicles`);
   }
@@ -111,9 +174,14 @@ export class ClaimApiService {
     return this.http.get<ClaimEvidence>(`${this.apiUrl}/claims/${claimId}/evidence`);
   }
 
-  uploadImage(claimId: number, file: File): Observable<ImageEvidence> {
+  uploadImage(
+    claimId: number,
+    file: File,
+    captureSource: 'gallery_upload' | 'live_camera' = 'gallery_upload'
+  ): Observable<ImageEvidence> {
     const body = new FormData();
     body.append('file', file);
+    body.append('capture_source', captureSource);
     return this.http.post<ImageEvidence>(`${this.apiUrl}/claims/${claimId}/images`, body);
   }
 

@@ -444,3 +444,173 @@ def test_registration_fails_closed_without_independent_policy_verifier(monkeypat
         asyncio.run(exercise())
     finally:
         get_settings.cache_clear()
+
+
+def test_logged_in_customer_can_add_additional_vehicle_policy_and_prevent_overlap(
+    monkeypatch, tmp_path
+) -> None:
+    monkeypatch.setenv("APP_JWT_SECRET", TEST_JWT_SECRET)
+    monkeypatch.setenv("APP_ENVIRONMENT", "local")
+    get_settings.cache_clear()
+
+    async def exercise() -> None:
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        try:
+            async with engine.begin() as connection:
+                await connection.run_sync(Base.metadata.create_all)
+            session_factory = async_sessionmaker(engine, expire_on_commit=False)
+            application = _app_with_database(session_factory, AcceptingPolicyOwnershipVerifier())
+
+            async with session_factory() as session:
+                user = User(
+                    email="multi.car@example.com",
+                    password_hash=hash_password(TEST_PASSWORD),
+                    role=Role.CUSTOMER.value,
+                    is_active=True,
+                )
+                session.add(user)
+                await session.flush()
+                from datetime import date
+                from decimal import Decimal
+
+                session.add(
+                    Policy(
+                        customer_id=user.id,
+                        policy_number="BAL-001",
+                        vehicle_registration="MH14CD5678",
+                        vehicle_make="Maruti Suzuki",
+                        vehicle_model="Baleno",
+                        vehicle_year=2021,
+                        status="active",
+                        coverage_type="comprehensive",
+                        start_date=date(2025, 1, 1),
+                        end_date=date(2027, 1, 1),
+                        coverage_limit=Decimal("350000"),
+                        deductible=Decimal("1500"),
+                        zero_dep=False,
+                    )
+                )
+                doc_nexon = PolicyDocument(
+                    original_filename="nexon-policy.pdf",
+                    mime_type="application/pdf",
+                    sha256="b" * 64,
+                    size_bytes=512,
+                    object_key="policies/nexon.pdf",
+                    page_count=1,
+                    parse_status="succeeded",
+                    extraction_status="succeeded",
+                    extraction_method="text",
+                    model_name="test-extractor",
+                    prompt_version="test-v1",
+                    extracted_json={
+                        "policy_number": "NEX-002",
+                        "vehicle_registration": "MH12XY9876",
+                        "vehicle_make": "Tata",
+                        "vehicle_model": "Nexon",
+                        "vehicle_year": 2022,
+                        "status": "active",
+                        "coverage_type": "comprehensive",
+                        "start_date": "2025-01-01",
+                        "end_date": "2027-01-01",
+                        "coverage_limit": 500000,
+                        "deductible": 1000,
+                        "zero_depreciation": True,
+                    },
+                )
+                doc_overlap = PolicyDocument(
+                    original_filename="baleno-dup.pdf",
+                    mime_type="application/pdf",
+                    sha256="c" * 64,
+                    size_bytes=512,
+                    object_key="policies/baleno-dup.pdf",
+                    page_count=1,
+                    parse_status="succeeded",
+                    extraction_status="succeeded",
+                    extraction_method="text",
+                    model_name="test-extractor",
+                    prompt_version="test-v1",
+                    extracted_json={
+                        "policy_number": "BAL-DUP-999",
+                        "vehicle_registration": "MH 14 CD 5678",
+                        "vehicle_make": "Maruti Suzuki",
+                        "vehicle_model": "Baleno",
+                        "vehicle_year": 2021,
+                        "status": "active",
+                        "coverage_type": "comprehensive",
+                        "start_date": "2026-01-01",
+                        "end_date": "2026-12-31",
+                        "coverage_limit": 350000,
+                        "deductible": 1500,
+                        "zero_depreciation": False,
+                    },
+                )
+                session.add_all([doc_nexon, doc_overlap])
+                await session.commit()
+                token = create_access_token(user.id)
+                nexon_doc_id = doc_nexon.id
+                overlap_doc_id = doc_overlap.id
+
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=application),
+                base_url="http://test",
+            ) as client:
+                headers = {"Authorization": f"Bearer {token}"}
+                added = await client.post(
+                    "/policies",
+                    headers=headers,
+                    json={
+                        "policy_document_id": nexon_doc_id,
+                        "confirmed_policy": {
+                            "policy_number": "NEX-002",
+                            "vehicle_registration": "MH12XY9876",
+                            "vehicle_make": "Tata",
+                            "vehicle_model": "Nexon",
+                            "vehicle_year": 2022,
+                            "status": "active",
+                            "coverage_type": "comprehensive",
+                            "start_date": "2025-01-01",
+                            "end_date": "2027-01-01",
+                            "coverage_limit": 500000,
+                            "deductible": 1000,
+                            "zero_depreciation": True,
+                        },
+                    },
+                )
+                assert added.status_code == 201
+                assert added.json()["policy_number"] == "NEX-002"
+
+                mine = await client.get("/policies/mine", headers=headers)
+                assert mine.status_code == 200
+                assert [item["policy_number"] for item in mine.json()] == ["BAL-001", "NEX-002"]
+
+                overlap = await client.post(
+                    "/policies",
+                    headers=headers,
+                    json={
+                        "policy_document_id": overlap_doc_id,
+                        "confirmed_policy": {
+                            "policy_number": "BAL-DUP-999",
+                            "vehicle_registration": "MH14CD5678",
+                            "vehicle_make": "Maruti Suzuki",
+                            "vehicle_model": "Baleno",
+                            "vehicle_year": 2021,
+                            "status": "active",
+                            "coverage_type": "comprehensive",
+                            "start_date": "2026-01-01",
+                            "end_date": "2026-12-31",
+                            "coverage_limit": 350000,
+                            "deductible": 1500,
+                            "zero_depreciation": False,
+                        },
+                    },
+                )
+                assert overlap.status_code == 409
+                assert "overlapping coverage dates" in overlap.json()["detail"]
+        finally:
+            await engine.dispose()
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        get_settings.cache_clear()
+

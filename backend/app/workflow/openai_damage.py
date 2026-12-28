@@ -15,7 +15,7 @@ from app.workflow.state import ClaimState, DamageResult
 from app.workflow.tracing import provider_error_details, trace_agent_event
 
 _REQUEST_TIMEOUT_SECONDS = 60
-_OUTPUT_TOKEN_BUDGETS = (512, 1024)
+_OUTPUT_TOKEN_BUDGETS = (1024, 1800)
 class ImageLoader(Protocol):
     async def load_images(self, state: ClaimState) -> list[EvidenceImage]: ...
 
@@ -28,10 +28,19 @@ from the valid-vehicle-part keys supplied in the user prompt. Never invent or
 return a part name outside that catalog. Severity MUST be exactly one of minor, moderate, severe, or
 unknown. Do not use low, medium, high, or critical. Return only a JSON object
 with damaged_parts, severity, confidence, impact_zones, observed_vehicle_class,
-and image_quality. Confidence must be between 0 and 1. impact_zones must list
-applicable zones from front, rear, left, right, top. observed_vehicle_class
-must be one of hatchback, compact_suv, sedan, suv, or unknown. image_quality
-must be one of clear, low_light_or_blurry, or occluded.
+image_quality, observed_registration, photo_authenticity, and authenticity_cues.
+Confidence must be between 0 and 1.
+impact_zones must list applicable zones from front, rear, left, right, top.
+observed_vehicle_class must be one of hatchback, compact_suv, sedan, suv, or
+unknown. image_quality must be one of clear, low_light_or_blurry, or occluded.
+If a vehicle license plate is clearly readable, return observed_registration
+as uppercase alphanumeric text; otherwise return null and never guess.
+photo_authenticity MUST be one of natural_photo, suspected_synthetic_or_ai,
+screen_recapture, or uncertain. Use natural_photo for normal camera photos
+unless clear synthetic AI rendering artifacts (e.g., garbled/nonsense shop
+signs or text, warped grille/headlight geometry, CGI lighting) or screen
+recapture cues (monitor bezel, moire grid) are visible; list up to 4 short
+observations in authenticity_cues (empty list if natural_photo).
 """.strip()
 
 
@@ -46,6 +55,12 @@ class _DamageOutput(BaseModel):
         Literal["hatchback", "compact_suv", "sedan", "suv", "unknown"] | None
     ) = None
     image_quality: Literal["clear", "low_light_or_blurry", "occluded"] | None = None
+    observed_registration: str | None = Field(default=None, max_length=32)
+    photo_authenticity: (
+        Literal["natural_photo", "suspected_synthetic_or_ai", "screen_recapture", "uncertain"]
+        | None
+    ) = None
+    authenticity_cues: list[str] = Field(default_factory=list, max_length=5)
 
     @field_validator("impact_zones", mode="before")
     @classmethod
@@ -114,6 +129,18 @@ class _DamageOutput(BaseModel):
             "obstructed": "occluded",
         }
         return aliases.get(key)
+
+    @field_validator("observed_registration", mode="before")
+    @classmethod
+    def normalize_observed_registration(cls, value: object) -> object:
+        if value is None or not isinstance(value, str):
+            return None
+        cleaned = "".join(ch.upper() for ch in value if ch.isalnum())
+        if not cleaned or cleaned in {"NONE", "NULL", "UNKNOWN", "NA", "UNREADABLE"}:
+            return None
+        if len(cleaned) < 4:
+            return None
+        return cleaned[:32]
 
     @field_validator("damaged_parts", mode="before")
     @classmethod
@@ -206,7 +233,8 @@ class OpenAICompatibleDamageAssessmentAgent:
             catalog_version = "prompt-default-v1"
         else:
             catalog = await self._part_catalog_loader()
-            supported_parts = supported_part_keys(set(catalog.prices))
+            catalog_parts = getattr(catalog, "part_keys", set(catalog.prices))
+            supported_parts = supported_part_keys(catalog_parts)
             catalog_version = catalog.version
 
         images = await self._image_loader.load_images(state)
@@ -404,6 +432,12 @@ class OpenAICompatibleDamageAssessmentAgent:
             result["observed_vehicle_class"] = parsed.observed_vehicle_class
         if parsed.image_quality is not None:
             result["image_quality"] = parsed.image_quality
+        if parsed.observed_registration is not None:
+            result["observed_registration"] = parsed.observed_registration
+        if parsed.photo_authenticity is not None:
+            result["photo_authenticity"] = parsed.photo_authenticity
+        if parsed.authenticity_cues:
+            result["authenticity_cues"] = parsed.authenticity_cues[:4]
         return result
 
     async def aclose(self) -> None:

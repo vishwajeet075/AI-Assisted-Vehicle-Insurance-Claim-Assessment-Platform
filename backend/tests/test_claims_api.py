@@ -825,8 +825,114 @@ def test_claim_lifecycle_and_role_scoped_access(monkeypatch) -> None:
 
                     invalid_page = await client.get("/claims?limit=0", headers=customer_headers)
                     assert invalid_page.status_code == 422
+
+                    pol1_claims = await client.get(
+                        "/claims?policy_number=pol001", headers=customer_headers
+                    )
+                    assert pol1_claims.status_code == 200
+                    assert pol1_claims.json()["total"] == 1
+                    pol2_claims = await client.get(
+                        "/claims?policy_number=POL002", headers=customer_headers
+                    )
+                    assert pol2_claims.status_code == 200
+                    assert pol2_claims.json()["total"] == 0
+
+                    policies_summary = await client.get(
+                        "/policies/mine", headers=customer_headers
+                    )
+                    assert policies_summary.status_code == 200
+                    assert policies_summary.json()[0]["open_claim_count"] == 0
             finally:
                 evidence_directory.cleanup()
+        finally:
+            await engine.dispose()
+
+    try:
+        asyncio.run(exercise())
+    finally:
+        get_settings.cache_clear()
+
+
+def test_async_submit_returns_202_and_completes_in_background(monkeypatch) -> None:
+    from app.workflow.dependencies import get_claim_graph
+
+    monkeypatch.setenv("APP_JWT_SECRET", TEST_JWT_SECRET)
+    get_settings.cache_clear()
+
+    async def exercise() -> None:
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        try:
+            async with engine.begin() as conn:
+                await conn.run_sync(Base.metadata.create_all)
+
+            sf = async_sessionmaker(engine, expire_on_commit=False)
+            await seed_database(sf)
+            async with sf() as session:
+                customer = await session.scalar(
+                    select(User).where(User.email == SEED_CUSTOMER_EMAIL)
+                )
+                assert customer is not None
+                token = create_access_token(customer.id)
+
+            application = create_app()
+            graph = build_claim_graph(MockClaimAgents(), MemorySaver())
+            evidence_dir = tempfile.TemporaryDirectory()
+            try:
+                async def override_db():
+                    async with sf() as s:
+                        yield s
+
+                application.dependency_overrides[get_db_session] = override_db
+                application.dependency_overrides[get_claim_graph] = lambda: graph
+                application.dependency_overrides[get_evidence_storage] = (
+                    lambda: LocalEvidenceStorage(Path(evidence_dir.name))
+                )
+                headers = {"Authorization": f"Bearer {token}"}
+                transport = httpx.ASGITransport(app=application)
+                async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+                    created = await client.post(
+                        "/claims",
+                        headers=headers,
+                        json={
+                            "policy_number": "POL001",
+                            "incident_at": "2026-10-12T10:30:00Z",
+                            "description": "Front bumper scraped.",
+                            "reported_repair_amount": 15000,
+                        },
+                    )
+                    assert created.status_code == 201
+                    cid = created.json()["id"]
+                    await client.post(
+                        f"/claims/{cid}/images",
+                        headers=headers,
+                        files={"file": ("car.jpg", b"\xff\xd8\xff" + b"img", "image/jpeg")},
+                    )
+                    await client.post(
+                        f"/claims/{cid}/documents",
+                        headers=headers,
+                        data={"document_type": "garage_estimate"},
+                        files={"file": ("est.pdf", b"%PDF-1.4\nest", "application/pdf")},
+                    )
+
+                    resp = await client.post(
+                        f"/claims/{cid}/submit?async_mode=true",
+                        headers=headers,
+                    )
+                    assert resp.status_code == 202
+                    assert resp.json()["status"] == "processing"
+
+                    pending = list(application.state.background_tasks)
+                    if pending:
+                        await asyncio.gather(*pending)
+
+                    done_claim = await client.get(f"/claims/{cid}", headers=headers)
+                    assert done_claim.status_code == 200
+                    assert done_claim.json()["status"] == "approved"
+                    prog = await client.get(f"/claims/{cid}/assessment/progress", headers=headers)
+                    assert prog.status_code == 200
+                    assert prog.json()["workflow_status"] == "completed"
+            finally:
+                evidence_dir.cleanup()
         finally:
             await engine.dispose()
 

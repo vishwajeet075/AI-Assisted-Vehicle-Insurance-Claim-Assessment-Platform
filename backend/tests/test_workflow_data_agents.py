@@ -77,6 +77,31 @@ def test_claim_history_counts_customer_scoped_rows(monkeypatch) -> None:
         "reused_evidence_matches": [{"claim_id": 12, "claim_number": "CLM-12", "kind": "image"}],
     }
 
+    async def summarize_policy_context(customer_id, *, current_claim_id, incident_at):
+        assert customer_id == 7
+        assert current_claim_id == 41
+        return (
+            1,
+            [{"claim_id": 40, "claim_number": "CLM-40", "status": "under_review"}],
+            [],
+        )
+
+    monkeypatch.setattr(
+        "app.workflow.claim_history.ClaimHistoryRepository",
+        lambda session: SimpleNamespace(
+            count_for_customer=count_for_customer,
+            count_fraud_confirmed_for_customer=count_fraud_confirmed_for_customer,
+            summarize_policy_context=summarize_policy_context,
+        ),
+    )
+    enriched = asyncio.run(agent.claim_history(_state()))
+    assert enriched["same_policy_prior_claim_count"] == 1
+    assert enriched["other_vehicles_prior_claim_count"] == 1
+    assert enriched["same_policy_open_claims"] == [
+        {"claim_id": 40, "claim_number": "CLM-40", "status": "under_review"}
+    ]
+    assert enriched["same_incident_date_claims"] == []
+
 
 def test_repair_cost_loader_returns_provenance_backed_ranges(monkeypatch) -> None:
     records = [

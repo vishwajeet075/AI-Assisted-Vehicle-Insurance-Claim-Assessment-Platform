@@ -1,0 +1,2 @@
+# Full development & runtime dependencies for backend, insurer-service, evals, and tests
+-r backend/requirements-dev.txt

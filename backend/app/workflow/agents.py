@@ -9,6 +9,7 @@ from app.workflow.state import (
     EstimateValidationResult,
     FraudAnalysisResult,
     IntakeResult,
+    InvestigationResult,
     MarketEstimateResult,
     PolicyResult,
 )
@@ -105,6 +106,14 @@ class FraudAnalysisAdapter(Protocol):
     async def aclose(self) -> None: ...
 
 
+class InvestigatorAdapter(Protocol):
+    model: str
+
+    async def investigate_anomalies(self, state: ClaimState) -> InvestigationResult: ...
+
+    async def aclose(self) -> None: ...
+
+
 @dataclass(frozen=True)
 class MockClaimAgents:
     prior_claim_count: int = 0
@@ -119,6 +128,7 @@ class MockClaimAgents:
     claim_history_adapter: ClaimHistoryAdapter | None = None
     estimate_validation_adapter: EstimateValidationAdapter | None = None
     fraud_analysis_adapter: FraudAnalysisAdapter | None = None
+    investigator_adapter: InvestigatorAdapter | None = None
 
     def __post_init__(self) -> None:
         if self.prior_claim_count < 0:
@@ -150,6 +160,8 @@ class MockClaimAgents:
             await self.estimate_validation_adapter.aclose()
         if self.fraud_analysis_adapter is not None:
             await self.fraud_analysis_adapter.aclose()
+        if self.investigator_adapter is not None:
+            await self.investigator_adapter.aclose()
 
     async def policy_verification(self, state: ClaimState) -> PolicyResult:
         if self.policy_interpretation_adapter is not None:
@@ -248,4 +260,22 @@ class MockClaimAgents:
         return {
             "status": "succeeded",
             "anomaly_indicators": list(self.anomaly_indicators),
+        }
+
+    async def investigate_anomalies(self, state: ClaimState) -> InvestigationResult:
+        if self.investigator_adapter is not None:
+            return await self.investigator_adapter.investigate_anomalies(state)
+        signals = (state.get("fraud_result") or {}).get("evidence_risk_signals") or []
+        return {
+            "status": "succeeded",
+            "triggered_by": list(signals),
+            "executive_brief": (
+                "Anomalous claim signals detected; review highlighted "
+                "discrepancies before approval."
+            ),
+            "key_findings": [f"Active signal: {s.replace('_', ' ')}." for s in signals[:5]],
+            "recommended_actions": [
+                "Inspect supporting evidence and policy alignment before finalizing decision."
+            ],
+            "tool_trace": [],
         }

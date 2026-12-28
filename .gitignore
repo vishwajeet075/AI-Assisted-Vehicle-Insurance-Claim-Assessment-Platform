@@ -9,19 +9,21 @@ __pycache__/
 .coverage
 htmlcov/
 
-# Local configuration and generated claim evidence
+# Local configuration and generated claim/insurer storage
 .env
 .env.*
 !.env.example
-/backend/data/evidence/
+/backend/data/
+/insurer-service/data/
 
-# Frontend dependencies and generated output
+# Frontend dependencies, build output, and IDE helper caches
 /frontend/node_modules/
 /frontend/dist/
 /frontend/.angular/
 .tsupgrader/
+.github/modernize/
 
-# Local databases, backups, logs, and secret material
+# Local databases, backups, logs, presentations, OS artifacts, and secret material
 *.db
 *.sqlite
 *.sqlite3
@@ -32,3 +34,6 @@ htmlcov/
 *.key
 *.p12
 *.pfx
+*.pptx
+.DS_Store
+Thumbs.db

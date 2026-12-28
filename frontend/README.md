@@ -1,35 +1,30 @@
-# Vehicle Claim Portal
+# Claimwise Angular Frontend
 
-Angular 20 customer and staff portal for the educational vehicle-claim assessment project. Customers can register, create and delete draft claims, upload photos and garage estimates, submit claims, and track results. Claims officers and fraud investigators review queued cases through role-protected workflows. Policy, claim-history, public reference, and educational repair data are mock or demonstration data. The backend invokes configurable OpenAI-compatible models and combines them with deterministic graph, pricing, fraud, and settlement logic.
+Angular 20 role-isolated web portal (Tailwind CSS + Angular Material) for policyholders, claims officers, fraud investigators, and admins.
 
-## Requirements
+## Portals & Features
 
-- Node.js 24 or newer
-- npm
-- FastAPI backend configured and running at `http://127.0.0.1:8000`
+- **Customer Portal (`/register`, `/policies`, `/claims`, `/claims/new`, `/claims/:id`):**
+  - 3-step Insurer-Verified Registration with Policy PDF AI prefill and multi-vehicle management under `/policies`.
+  - Claim intake with **Live In-App Camera Capture** (auto-approval eligible provenance) or gallery upload, plus Garage Estimate PDF attachment (optional manual repair amount).
+  - Non-blocking claim submission (`202 Accepted`) transitioning to a reactive live assessment progress tracker, plain-language milestones, resubmission on `needs_input`, and **Settlement Advice PDF** download.
+- **Staff Portal (`/review-queue`, `/claims/:id`, `/analytics`):**
+  - 4-bucket triage queue (`Actionable`, `Auto-approved`, `Handled`, `All`) with severity filters and approval-gate badges.
+  - Staff Case Workspace featuring Officer Decision Brief, EXIF/PDF/dHash forensics, IMT tariff RAG excerpts, repair catalog line checks, ReAct investigator trace, partial-failure Retry button, and the interactive **Case Copilot** drawer.
+  - **AI & Ops Analytics (`/analytics`):** Straight-through processing rate, risk tiers, claimed vs saved exposure, top anomaly triggers, and per-node LangGraph P95 latency.
 
-## Install and run
-
-From `frontend`:
+## Local Run & Checks
 
 ```powershell
+cd frontend
 npm install
 npm start
 ```
 
-Open `http://localhost:4200`. In the local environment, the backend CORS configuration accepts `localhost` and `127.0.0.1` on any port.
-
-The API base URL is configured in `src/environments/environment.ts`. Set it to the FastAPI origin if the backend is listening elsewhere. Start the API and configure its MySQL database first; see [`../backend/README.md`](../backend/README.md).
-
-In local development, registration is enabled for educational testing: customers upload a policy PDF, review extracted facts, and confirm them. The portal clearly warns that ownership is not independently verified and synthetic documents should be used. The production Angular build disables demo confirmation; backend test and production modes also require an independent verifier through `create_app(policy_ownership_verifier=...)`. Registration supports the three vehicle profiles listed by the API; this is a catalog limitation, not a restriction in the insurance domain.
-
-## Build and tests
+Production build and Karma unit test suite:
 
 ```powershell
+cd frontend
 npm run build
-npm test -- --watch=false
+npx ng test --watch=false --browsers=ChromeHeadless
 ```
-
-The UI validates and sends files through the backend upload API. The backend enforces file type, size, claim ownership, and draft-only evidence and claim deletion. Claim submission requires at least one vehicle image and one garage estimate. If a reviewer requests more evidence, the customer adds new evidence and resubmits; this starts a new assessment run while retaining the prior review history.
-
-This is a portfolio learning project, not an insurance decision service. It does not provide real coverage decisions, fraud findings, payments, or binding settlement recommendations. Do not upload real policy or claim documents unless you are authorized to share them with the configured model provider.

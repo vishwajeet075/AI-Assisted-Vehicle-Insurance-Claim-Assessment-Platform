@@ -84,6 +84,50 @@ export class ReviewQueueComponent implements OnInit {
     return item.route_reasons?.[0] ?? '';
   }
 
+  get highRiskLoadedCount(): number {
+    return this.items.filter((item) => (item.fraud_score ?? 0) > 70).length;
+  }
+
+  get mediumRiskLoadedCount(): number {
+    return this.items.filter((item) => {
+      const score = item.fraud_score ?? -1;
+      return score >= 30 && score <= 70;
+    }).length;
+  }
+
+  get lowRiskLoadedCount(): number {
+    return this.items.filter((item) => {
+      const score = item.fraud_score;
+      return score !== null && score < 30;
+    }).length;
+  }
+
+  riskToneClass(score: number | null): string {
+    if (score === null) {
+      return 'risk-unknown';
+    }
+    if (score > 70) {
+      return 'risk-high';
+    }
+    if (score >= 30) {
+      return 'risk-medium';
+    }
+    return 'risk-low';
+  }
+
+  routeToneClass(route: string | null): string {
+    if (route === 'auto_approve' || route === 'reviewer_approved') {
+      return 'route-green';
+    }
+    if (route === 'fraud_investigation') {
+      return 'route-red';
+    }
+    if (route === 'fraud_cleared_review') {
+      return 'route-indigo';
+    }
+    return 'route-amber';
+  }
+
   get isAdmin(): boolean {
     return this.auth.currentUser()?.role === 'admin';
   }

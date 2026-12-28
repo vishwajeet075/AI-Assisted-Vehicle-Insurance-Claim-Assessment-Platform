@@ -15,7 +15,7 @@ from app.workflow.graph import build_claim_graph
 from app.workflow.openai_intake import OpenAICompatibleClaimIntakeAgent
 from app.workflow.schemas import ClaimWorkflowInput
 
-_BASE_URL = "https://openai.generative.engine.capgemini.com/v1"
+_BASE_URL = "https://example.invalid/v1"
 _MODEL = "gemini-2.5-flash"
 
 

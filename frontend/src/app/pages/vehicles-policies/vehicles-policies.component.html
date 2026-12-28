@@ -1,0 +1,265 @@
+<section class="mb-6 flex flex-wrap items-end justify-between gap-4">
+  <div>
+    <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-[#1f6b56]">INSURED GARAGE</span>
+    <h1 class="mt-1 text-3xl font-bold tracking-tight text-[#152b26]">My vehicles &amp; policies</h1>
+    <p class="mt-1 text-sm text-slate-600">
+      Inspect active coverage terms, insurer verification status, and launch claims straight from any vehicle card.
+    </p>
+  </div>
+  <a mat-flat-button color="primary" routerLink="/claims/new" class="!rounded-xl !px-5 !py-2.5 !shadow-md">
+    + Start a claim
+  </a>
+</section>
+
+@if (successMessage) {
+  <div class="mb-5 rounded-xl border border-emerald-200 bg-emerald-50 p-3.5 text-sm font-medium text-emerald-900" role="status">
+    {{ successMessage }}
+  </div>
+}
+
+@if (loadingPolicies) {
+  <div class="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-600 shadow-xs">
+    <mat-spinner diameter="26" />
+    <span>Loading your vehicle policies…</span>
+  </div>
+} @else if (loadError) {
+  <div class="rounded-2xl border border-red-200 bg-red-50 p-4 text-sm text-red-900" role="alert">
+    {{ loadError }}
+  </div>
+} @else {
+  <section class="mb-8 grid gap-5 md:grid-cols-2 lg:grid-cols-3" aria-label="Registered vehicles">
+    @for (policy of policies; track policy.id) {
+      <article
+        class="group relative flex flex-col justify-between overflow-hidden rounded-2xl border bg-white p-5 shadow-xs transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md"
+        [class]="
+          policy.status === 'active'
+            ? 'border-emerald-200/90 border-t-4 border-t-[#1f5e4b]'
+            : 'border-amber-200 border-t-4 border-t-amber-500'
+        "
+      >
+        <div>
+          <div class="flex items-start justify-between gap-2">
+            <div>
+              <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+                {{ policy.policy_number }}
+                @if (policy.insurer_name) {
+                  · {{ policy.insurer_name }}
+                }
+              </span>
+              <h2 class="mt-1 text-lg font-bold tracking-tight text-[#152b26]">
+                {{ policy.vehicle_year }} {{ policy.vehicle_make }} {{ policy.vehicle_model }}
+              </h2>
+            </div>
+            <span
+              class="rounded-full px-2.5 py-0.5 text-xs font-semibold capitalize"
+              [class]="
+                policy.status === 'active'
+                  ? 'border border-emerald-200 bg-emerald-50 text-emerald-800'
+                  : 'border border-amber-200 bg-amber-50 text-amber-800'
+              "
+            >
+              {{ policy.status }}
+            </span>
+          </div>
+
+          <div class="mt-3 flex flex-wrap gap-1.5 text-xs">
+            <span class="rounded-md border border-slate-200 bg-slate-900 px-2.5 py-0.5 font-mono font-semibold tracking-wide text-white">
+              {{ policy.vehicle_registration }}
+            </span>
+            <span class="rounded-md bg-slate-100 px-2 py-0.5 capitalize font-medium text-slate-700">
+              {{ policy.coverage_type.replaceAll('_', ' ') }}
+            </span>
+            @if (policy.zero_dep) {
+              <span class="rounded-md bg-teal-50 px-2 py-0.5 font-semibold text-teal-800">
+                Zero dep
+              </span>
+            }
+            @if (policy.verification_status === 'independently_verified') {
+              <span class="rounded-md bg-emerald-50 px-2 py-0.5 font-semibold text-emerald-800">
+                ✓ Insurer verified
+              </span>
+            } @else if (policy.verification_status === 'customer_confirmed') {
+              <span class="rounded-md bg-slate-100 px-2 py-0.5 font-medium text-slate-700">
+                Customer confirmed
+              </span>
+            }
+            @if (policy.open_claim_count) {
+              <a
+                class="rounded-md bg-amber-100 px-2 py-0.5 font-semibold text-amber-900 underline"
+                routerLink="/claims"
+                [queryParams]="{ policy: policy.policy_number }"
+              >
+                {{ policy.open_claim_count }} open claim{{ policy.open_claim_count === 1 ? '' : 's' }}
+              </a>
+            }
+          </div>
+
+          <dl class="mt-4 grid grid-cols-2 gap-3 rounded-xl bg-slate-50/90 p-3 text-xs text-slate-600">
+            <div>
+              <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Coverage limit</dt>
+              <dd class="mt-0.5 text-sm font-bold tabular-nums text-slate-900">
+                ₹{{ policy.coverage_limit | number: '1.0-0' }}
+              </dd>
+            </div>
+            <div>
+              <dt class="text-[10px] font-semibold uppercase tracking-wider text-slate-500">Deductible</dt>
+              <dd class="mt-0.5 text-sm font-bold tabular-nums text-slate-900">
+                ₹{{ policy.deductible | number: '1.0-0' }}
+              </dd>
+            </div>
+            <div class="col-span-2">
+              <div class="flex items-center justify-between text-[11px]">
+                <span class="font-medium text-slate-600">
+                  {{ policy.start_date | date: 'mediumDate' }} – {{ policy.end_date | date: 'mediumDate' }}
+                </span>
+                <span class="font-semibold text-slate-700">{{ policyTermProgress(policy) }}%</span>
+              </div>
+              <div class="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  [class]="policy.status === 'active' ? 'bg-emerald-600' : 'bg-amber-500'"
+                  [style.width.%]="policyTermProgress(policy)"
+                ></div>
+              </div>
+            </div>
+          </dl>
+        </div>
+
+        <div class="mt-4 flex flex-wrap gap-2 pt-1">
+          <a
+            mat-stroked-button
+            color="primary"
+            class="w-full !rounded-xl"
+            routerLink="/claims/new"
+            [queryParams]="{ policy: policy.policy_number }"
+          >
+            File claim on this vehicle →
+          </a>
+        </div>
+      </article>
+    }
+  </section>
+}
+
+<section class="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs" aria-labelledby="addVehicleTitle">
+  <span class="text-[11px] font-bold uppercase tracking-[0.16em] text-[#1f6b56]">ADD VEHICLE</span>
+  <h2 id="addVehicleTitle" class="mt-1 text-xl font-bold text-[#152b26]">
+    Add another vehicle policy
+  </h2>
+  <p class="mt-1 text-sm text-slate-600">
+    Drop or choose a policy PDF for another vehicle. We extract the fields and strictly verify them with the issuing insurer registry before adding it.
+  </p>
+
+  @if (!policyAdditionEnabled) {
+    <p class="mt-4 rounded-xl bg-amber-50 p-3.5 text-sm text-amber-900">
+      Adding customer-confirmed policy PDFs is disabled until an independent ownership verifier is configured.
+    </p>
+  } @else {
+    <label
+      for="additionalPolicyPdf"
+      class="mt-4 flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed p-6 text-center transition-colors"
+      [class]="
+        draggingPolicy
+          ? 'border-[#1f5e4b] bg-emerald-50/80'
+          : 'border-emerald-300 bg-emerald-50/30 hover:border-emerald-500 hover:bg-emerald-50/60'
+      "
+      (dragover)="$event.preventDefault(); draggingPolicy = true"
+      (dragleave)="draggingPolicy = false"
+      (drop)="onPolicyDrop($event)"
+    >
+      <span class="mb-1.5 text-lg font-bold text-[#1f5e4b]">
+        {{ extractingPolicy ? 'Extracting policy with AI…' : 'Drop your vehicle policy PDF here' }}
+      </span>
+      <span class="text-xs text-slate-600">
+        {{ selectedFileName ? ('Selected: ' + selectedFileName) : 'or click to browse PDF · verified against insurer registry' }}
+      </span>
+      <input
+        id="additionalPolicyPdf"
+        type="file"
+        accept="application/pdf,.pdf"
+        class="sr-only"
+        [disabled]="extractingPolicy || savingPolicy"
+        (change)="onFileSelected($event)"
+      />
+    </label>
+
+    @if (warnings.length) {
+      <div class="mt-3 rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900" role="status">
+        @for (warning of warnings; track warning) {
+          <p class="m-0">{{ warning }}</p>
+        }
+      </div>
+    }
+
+    @if (extractedPolicy) {
+      <form class="mt-5 grid gap-3 sm:grid-cols-2 lg:grid-cols-3" [formGroup]="form" (ngSubmit)="submitPolicy()">
+        <mat-form-field appearance="outline">
+          <mat-label>Policy number</mat-label>
+          <input matInput formControlName="policyNumber" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Vehicle registration</mat-label>
+          <input matInput formControlName="vehicleRegistration" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Vehicle make</mat-label>
+          <input matInput formControlName="vehicleMake" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Vehicle model</mat-label>
+          <input matInput formControlName="vehicleModel" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Vehicle year</mat-label>
+          <input matInput type="number" formControlName="vehicleYear" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Coverage type</mat-label>
+          <input matInput formControlName="coverageType" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Start date (YYYY-MM-DD)</mat-label>
+          <input matInput formControlName="startDate" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>End date (YYYY-MM-DD)</mat-label>
+          <input matInput formControlName="endDate" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Coverage limit (INR)</mat-label>
+          <input matInput type="number" formControlName="coverageLimit" />
+        </mat-form-field>
+        <mat-form-field appearance="outline">
+          <mat-label>Deductible (INR)</mat-label>
+          <input matInput type="number" formControlName="deductible" />
+        </mat-form-field>
+        <div class="flex items-center gap-2 sm:col-span-2 lg:col-span-3">
+          <input id="add-zero-dep" type="checkbox" formControlName="zeroDepreciation" />
+          <label for="add-zero-dep" class="text-sm text-slate-700">Zero-depreciation cover included</label>
+        </div>
+
+        @if (actionError) {
+          <div class="rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900 sm:col-span-2 lg:col-span-3" role="alert">
+            {{ actionError }}
+          </div>
+        }
+
+        <div class="flex gap-3 sm:col-span-2 lg:col-span-3">
+          <button
+            mat-flat-button
+            color="primary"
+            type="submit"
+            class="!rounded-xl !px-5"
+            [disabled]="!policyReady || savingPolicy"
+          >
+            {{ savingPolicy ? 'Adding vehicle policy…' : 'Confirm & add vehicle policy' }}
+          </button>
+        </div>
+      </form>
+    } @else if (actionError) {
+      <div class="mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-900" role="alert">
+        {{ actionError }}
+      </div>
+    }
+  }
+</section>

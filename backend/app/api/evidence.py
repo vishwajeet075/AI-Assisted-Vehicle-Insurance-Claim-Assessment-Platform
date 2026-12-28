@@ -1,3 +1,5 @@
+from typing import Literal
+
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Response, UploadFile, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -44,6 +46,7 @@ DOCUMENT_MIME_TYPES = IMAGE_MIME_TYPES | {"application/pdf"}
 async def upload_claim_image(
     claim_id: int,
     file: UploadFile = File(...),
+    capture_source: Literal["gallery_upload", "live_camera"] = Form(default="gallery_upload"),
     user: User = Depends(require_roles(Role.CUSTOMER)),
     session: AsyncSession = Depends(get_db_session),
     storage: LocalEvidenceStorage = Depends(get_evidence_storage),
@@ -54,6 +57,7 @@ async def upload_claim_image(
             claim_id=claim_id,
             customer_id=user.id,
             upload=upload,
+            capture_source=capture_source,
         )
     except (
         EvidenceClaimNotFoundError,
@@ -308,6 +312,7 @@ def _image_response(image: ClaimImage) -> ImageEvidenceResponse:
         sha256=image.sha256,
         size_bytes=image.size_bytes,
         quality_status=image.quality_status,
+        forensics_metadata=image.forensics_metadata,
         created_at=image.created_at,
     )
 
@@ -320,5 +325,6 @@ def _document_response(document: ClaimDocument) -> DocumentEvidenceResponse:
         sha256=document.sha256,
         size_bytes=document.size_bytes,
         parse_status=document.parse_status,
+        forensics_metadata=document.forensics_metadata,
         created_at=document.created_at,
     )

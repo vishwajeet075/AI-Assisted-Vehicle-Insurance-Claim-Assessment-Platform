@@ -137,6 +137,34 @@ describe('ClaimCreateComponent', () => {
     component.submit();
     expect(api.createClaim).not.toHaveBeenCalled();
   });
+
+  it('sorts active policies first and warns on expired or open-claim policies', () => {
+    const expiredPolicy: Policy = {
+      ...demoPolicy,
+      id: 1,
+      policy_number: 'POL-EXP',
+      status: 'expired',
+      open_claim_count: 0
+    };
+    const activeWithOpenClaim: Policy = {
+      ...demoPolicy,
+      id: 2,
+      policy_number: 'POL-ACT',
+      status: 'active',
+      open_claim_count: 2
+    };
+    api.listPolicies.and.returnValue(of([expiredPolicy, activeWithOpenClaim]));
+
+    const fixture = TestBed.createComponent(ClaimCreateComponent);
+    fixture.detectChanges();
+
+    expect(fixture.componentInstance.policies.map((p) => p.policy_number)).toEqual([
+      'POL-ACT',
+      'POL-EXP'
+    ]);
+    expect(fixture.componentInstance.form.controls.policyNumber.value).toBe('POL-ACT');
+    expect(fixture.nativeElement.textContent).toContain('2 open claims');
+  });
 });
 
 const demoPolicy: Policy = {

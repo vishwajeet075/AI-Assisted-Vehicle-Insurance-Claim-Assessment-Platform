@@ -4,54 +4,63 @@
     <h1>{{ title }}</h1>
     <p>{{ description }}</p>
   </div>
-  <button mat-stroked-button type="button" [disabled]="loading" (click)="refresh()">
-    Refresh queue
-  </button>
+  <div class="flex flex-wrap items-center gap-2">
+    <a mat-stroked-button routerLink="/analytics" class="refresh-btn">
+      AI &amp; Ops Telemetry →
+    </a>
+    <button mat-stroked-button type="button" class="refresh-btn" [disabled]="loading" (click)="refresh()">
+      {{ loading ? 'Refreshing…' : 'Refresh queue' }}
+    </button>
+  </div>
 </section>
 
 <section class="queue-summary" aria-label="Queue summary">
   <button
     type="button"
+    class="bucket-card bucket-actionable"
     [class.selected]="selectedBucket === 'actionable'"
     (click)="selectBucket('actionable')"
   >
     <span>NEEDS MY REVIEW</span>
-    <strong>{{ actionableTotal }}</strong>
+    <strong class="tabular-nums">{{ actionableTotal }}</strong>
     <small>Claims waiting for your role</small>
   </button>
   <button
     type="button"
+    class="bucket-card bucket-handled"
     [class.selected]="selectedBucket === 'handled'"
     (click)="selectBucket('handled')"
   >
     <span>MY DECISIONS</span>
-    <strong>{{ handledTotal }}</strong>
+    <strong class="tabular-nums">{{ handledTotal }}</strong>
     <small>Claims you have reviewed</small>
   </button>
   @if (canSeeAutoApproved) {
     <button
       type="button"
+      class="bucket-card bucket-auto"
       [class.selected]="selectedBucket === 'auto_approved'"
       (click)="selectBucket('auto_approved')"
     >
       <span>AUTO-APPROVED</span>
-      <strong>{{ autoApprovedTotal }}</strong>
+      <strong class="tabular-nums">{{ autoApprovedTotal }}</strong>
       <small>Cleared automatically by rules</small>
     </button>
   }
   @if (isAdmin) {
     <button
       type="button"
+      class="bucket-card bucket-all"
       [class.selected]="selectedBucket === 'all'"
       (click)="selectBucket('all')"
     >
       <span>ALL CLAIMS</span>
-      <strong>{{ allTotal }}</strong>
+      <strong class="tabular-nums">{{ allTotal }}</strong>
       <small>Workspace overview</small>
     </button>
   }
   @if (!isAdmin && !canSeeAutoApproved) {
-    <p>
+    <p class="bucket-note">
       New reviews are assigned by role. Past decisions remain available for follow-up.
     </p>
   }
@@ -88,16 +97,22 @@
           [class.active]="riskFilter === 'medium_plus'"
           (click)="setRiskFilter('medium_plus')"
         >
-          Medium+ (30+)
+          Medium+ (30+) · {{ mediumRiskLoadedCount + highRiskLoadedCount }}
         </button>
         <button
           type="button"
           [class.active]="riskFilter === 'high'"
           (click)="setRiskFilter('high')"
         >
-          High risk (71+)
+          High risk (71+) · {{ highRiskLoadedCount }}
         </button>
       </div>
+    </div>
+
+    <div class="risk-mix-bar" aria-label="Queue risk distribution">
+      <span class="mix-item"><i class="dot dot-low"></i>Low: {{ lowRiskLoadedCount }}</span>
+      <span class="mix-item"><i class="dot dot-med"></i>Medium: {{ mediumRiskLoadedCount }}</span>
+      <span class="mix-item"><i class="dot dot-high"></i>High risk: {{ highRiskLoadedCount }}</span>
     </div>
   }
   @if (loading) {
@@ -122,9 +137,11 @@
             <strong [title]="item.claim_number">#{{ item.claim_id }} · {{ shortClaimNumber(item.claim_number) }}</strong>
             <small>Submitted {{ item.created_at | date: 'mediumDate' }}</small>
           </span>
-          <span class="policy-cell" [title]="item.policy_number">{{ item.policy_number }}</span>
+          <span class="policy-cell" [title]="item.policy_number">
+            <span class="policy-badge">{{ item.policy_number }}</span>
+          </span>
           <span class="route-cell">
-            <span class="route-title">{{ routeLabel(item.route) }}</span>
+            <span [class]="'route-chip ' + routeToneClass(item.route)">{{ routeLabel(item.route) }}</span>
             @if (primaryReason(item)) {
               <small class="route-reason-preview">{{ primaryReason(item) }}</small>
             }
@@ -132,11 +149,13 @@
           <span class="status-label">{{ claimStatusLabel(item.claim_status) }}</span>
           <span class="amount-cell">
             @if (item.fraud_score !== null) {
-              <strong>Risk {{ item.fraud_score }}/100</strong>
+              <span [class]="'risk-pill tabular-nums ' + riskToneClass(item.fraud_score)">
+                Risk {{ item.fraud_score }}/100
+              </span>
             } @else {
-              <strong>Risk unavailable</strong>
+              <span class="risk-pill risk-unknown">Risk unavailable</span>
             }
-            <small>
+            <small class="tabular-nums">
               {{
                 item.recommended_payout === null
                   ? 'Pending decision'
@@ -144,14 +163,16 @@
               }}
             </small>
           </span>
-          <span class="status-label">
-            {{
-              item.is_actionable
-                ? 'Needs action'
-                : item.route === 'auto_approve'
-                  ? 'Auto-approved'
-                  : decisionLabel(item.last_decision)
-            }}
+          <span class="work-cell">
+            <span class="work-badge" [class.work-badge-action]="item.is_actionable">
+              {{
+                item.is_actionable
+                  ? 'Needs action'
+                  : item.route === 'auto_approve'
+                    ? 'Auto-approved'
+                    : decisionLabel(item.last_decision)
+              }}
+            </span>
             @if (!item.is_actionable && item.last_reviewed_at) {
               <small>{{ item.last_reviewed_at | date: 'mediumDate' }}</small>
             }
@@ -178,33 +199,31 @@
     </div>
   } @else if (items.length) {
     <div class="queue-empty">
-      <span aria-hidden="true">⌕</span>
-      <h2>No matching claims on this page</h2>
-      <p>Clear your search or risk filter to see all loaded claims.</p>
+      <h3>No claims match the current filter</h3>
+      <p>Clear the search box or switch back to all risk levels to see the loaded cases.</p>
     </div>
   } @else {
     <div class="queue-empty">
-      <span aria-hidden="true">✓</span>
-      <h2>
+      <h3>
         {{
           selectedBucket === 'actionable'
-            ? 'Nothing needs your attention'
-            : selectedBucket === 'handled'
-              ? 'No decisions in your history yet'
-              : selectedBucket === 'auto_approved'
-                ? 'No auto-approved claims yet'
-                : 'No claims yet'
+            ? 'No claims need your review right now'
+            : selectedBucket === 'auto_approved'
+              ? 'No auto-approved claims yet'
+              : selectedBucket === 'handled'
+                ? 'You have not reviewed any claims yet'
+                : 'No assessed claims yet'
         }}
-      </h2>
+      </h3>
       <p>
         {{
           selectedBucket === 'actionable'
-            ? 'New claims assigned to your role will appear here.'
-            : selectedBucket === 'handled'
-              ? 'Claims you review will be saved here for follow-up.'
-              : selectedBucket === 'auto_approved'
-                ? 'Claims cleared automatically by rules will appear here for inspection.'
-                : 'Submitted claims will appear here with their latest assessment results.'
+            ? 'Claims awaiting your role decision will appear here as soon as they enter this queue.'
+            : selectedBucket === 'auto_approved'
+              ? 'Clean low-risk claims that clear all checks automatically will appear here.'
+              : selectedBucket === 'handled'
+                ? 'Decisions you record will stay listed here for tracking and follow-up.'
+                : 'Submitted customer claims appear here once the AI assessment pipeline runs.'
         }}
       </p>
     </div>

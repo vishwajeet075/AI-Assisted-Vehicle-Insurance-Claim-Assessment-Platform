@@ -105,6 +105,7 @@ class SettlementSummaryResponse(BaseModel):
     recommended_payout: float | None
     rule_version: str | None
     parts_depreciation: float | None = None
+    excluded_consumables: float | None = None
     zero_depreciation_applied: bool | None = None
     settlement_notes: str | None = None
 
@@ -129,6 +130,20 @@ class AssessmentResponse(BaseModel):
     can_resubmit: bool = False
     created_at: datetime
     updated_at: datetime
+
+
+class AssessmentProgressNode(BaseModel):
+    node_name: str
+    status: str
+    latency_ms: int | None = None
+    completed_at: datetime | None = None
+
+
+class AssessmentProgressResponse(BaseModel):
+    claim_id: int
+    run_id: str | None = None
+    workflow_status: str = "not_started"
+    nodes: list[AssessmentProgressNode] = Field(default_factory=list)
 
 
 class ReviewQueueItem(BaseModel):
@@ -157,3 +172,32 @@ class ReviewQueueResponse(BaseModel):
     auto_approved_total: int = 0
     limit: int
     offset: int
+
+
+class CopilotTurnItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(min_length=1, max_length=6000)
+
+
+class CaseCopilotRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    question: str = Field(min_length=3, max_length=2000)
+    history: list[CopilotTurnItem] = Field(default_factory=list, max_length=8)
+
+
+class CopilotToolTraceItem(BaseModel):
+    step: int
+    tool: str
+    observation: str
+
+
+class CaseCopilotResponse(BaseModel):
+    claim_id: int
+    mode: Literal["react", "deterministic_fallback"]
+    answer: str
+    cited_clauses: list[str] = Field(default_factory=list)
+    suggested_override_amount: float | None = None
+    tool_trace: list[CopilotToolTraceItem] = Field(default_factory=list)

@@ -1,0 +1,377 @@
+[
+  {
+    "case_id": "clean_live_camera_stp",
+    "title": "Clean Nexon Live-Camera STP Claim",
+    "vehicle": {"make": "Tata", "model": "Nexon", "year": 2022, "registration": "MH12NX4411"},
+    "policy": {
+      "policy_number": "NEX-EVAL-01",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1000.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 780000.0,
+      "add_ons": ["Zero depreciation"],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Low-speed parking scrape damaging the front bumper and headlight.",
+    "reported_repair_amount": 13500.0,
+    "damage": {
+      "damaged_parts": ["BUMPER", "HEADLIGHT"],
+      "severity": "moderate",
+      "confidence": 0.94,
+      "observed_vehicle_class": "compact_suv",
+      "observed_registration": "MH12NX4411",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Concorde Tata Authorized Service",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 8500.0},
+        {"description": "Left Headlight Assembly", "category": "part", "normalized_part_key": "HEADLIGHT", "line_total": 3000.0},
+        {"description": "Labor Charges", "category": "labor", "normalized_part_key": null, "line_total": 2000.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": true,
+      "unverified_gallery_upload": false,
+      "tamper_signals": [],
+      "flags": ["live_camera_capture"]
+    },
+    "expected": {
+      "route": "auto_approve",
+      "approval_blocked": false,
+      "risk_max": 29,
+      "recommended_payout": 12500.0,
+      "required_clauses": ["IMT-21", "ADDON-NILDEP"]
+    }
+  },
+  {
+    "case_id": "gallery_whatsapp_upload",
+    "title": "Legitimate Gallery / WhatsApp Upload Missing Hardware EXIF",
+    "vehicle": {"make": "Tata", "model": "Nexon", "year": 2022, "registration": "MH12NX4411"},
+    "policy": {
+      "policy_number": "NEX-EVAL-02",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1000.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 780000.0,
+      "add_ons": ["Zero depreciation"],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Front bumper hit concrete post; shared via WhatsApp.",
+    "reported_repair_amount": 13500.0,
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.9,
+      "observed_vehicle_class": "compact_suv",
+      "observed_registration": "MH12NX4411",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Concorde Tata Authorized Service",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 13500.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": false,
+      "unverified_gallery_upload": true,
+      "tamper_signals": [],
+      "flags": ["photo_exif_stripped"]
+    },
+    "expected": {
+      "route": "manual_review",
+      "approval_blocked": false,
+      "risk_max": 29,
+      "overall_authenticity": "unverified_gallery_provenance"
+    }
+  },
+  {
+    "case_id": "wrong_vehicle_and_plate",
+    "title": "Baleno Policy Submitted with i20 Photo & Estimate",
+    "vehicle": {"make": "Maruti Suzuki", "model": "Baleno", "year": 2021, "registration": "MH14PQ5544"},
+    "policy": {
+      "policy_number": "BAL-EVAL-03",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 450000.0,
+      "deductible": 1500.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 600000.0,
+      "add_ons": [],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Front bumper damaged in city traffic.",
+    "reported_repair_amount": 13500.0,
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.92,
+      "observed_vehicle_class": "hatchback",
+      "observed_registration": "MH15WRONG99",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Sahyadri Authorized Hyundai Bodyshop",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "document_vehicle": {"make": "Hyundai", "model": "i20", "year": 2020},
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 13500.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": false,
+      "unverified_gallery_upload": true,
+      "tamper_signals": [],
+      "flags": []
+    },
+    "expected": {
+      "route": "manual_review",
+      "approval_blocked": true,
+      "risk_min": 71
+    }
+  },
+  {
+    "case_id": "ai_synthetic_and_photoshop",
+    "title": "C2PA AI Provenance + Photoshop EXIF + Perceptual dHash Duplicate",
+    "vehicle": {"make": "Hyundai", "model": "i20", "year": 2020, "registration": "MH15CD7788"},
+    "policy": {
+      "policy_number": "HYN-EVAL-04",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 380000.0,
+      "deductible": 1500.0,
+      "zero_depreciation": false,
+      "insured_declared_value": 560000.0,
+      "add_ons": [],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Front collision damaging bumper.",
+    "reported_repair_amount": 13500.0,
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.91,
+      "observed_vehicle_class": "hatchback",
+      "observed_registration": "MH15CD7788",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Sahyadri Authorized Hyundai Bodyshop",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 13500.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": false,
+      "unverified_gallery_upload": true,
+      "tamper_signals": ["c2pa_ai_provenance_detected", "photo_editing_software_detected"],
+      "flags": ["c2pa_ai_provenance_detected", "photo_editing_software_detected"],
+      "perceptually_similar_evidence": [{"claim_id": 2, "claim_number": "CLM-PRIOR-2", "distance": 1}]
+    },
+    "expected": {
+      "route": "manual_review",
+      "approval_blocked": true,
+      "risk_min": 71,
+      "overall_authenticity": "blocked_synthetic_or_duplicate"
+    }
+  },
+  {
+    "case_id": "canva_predated_pdf_and_tax",
+    "title": "Canva-Edited Pre-Dated Estimate with Excessive 30% Tax",
+    "vehicle": {"make": "Tata", "model": "Nexon", "year": 2022, "registration": "MH12NX4411"},
+    "policy": {
+      "policy_number": "NEX-EVAL-05",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1000.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 780000.0,
+      "add_ons": [],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Front bumper damaged.",
+    "reported_repair_amount": 15600.0,
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.9,
+      "observed_vehicle_class": "compact_suv",
+      "observed_registration": "MH12NX4411",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Concorde Tata Authorized Service",
+      "estimate_date": "2026-12-18",
+      "document_incident_date": "2026-12-18",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 12000.0},
+        {"description": "Workshop Tax 30%", "category": "tax", "normalized_part_key": null, "line_total": 3600.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": false,
+      "unverified_gallery_upload": true,
+      "tamper_signals": ["pdf_editing_tool_detected"],
+      "flags": ["pdf_editing_tool_detected"]
+    },
+    "expected": {
+      "route": "manual_review",
+      "approval_blocked": false,
+      "risk_min": 50
+    }
+  },
+  {
+    "case_id": "ctl_75pct_idv_overrun",
+    "title": "Constructive Total Loss (>= 75% IDV) Triggering IMT-28",
+    "vehicle": {"make": "Hyundai", "model": "i20", "year": 2020, "registration": "MH15CD7788"},
+    "policy": {
+      "policy_number": "HYN-EVAL-06",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1500.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 200000.0,
+      "add_ons": [],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Severe frontal crash causing structural and front-end damage.",
+    "reported_repair_amount": 170000.0,
+    "damage": {
+      "damaged_parts": ["BUMPER", "HOOD"],
+      "severity": "severe",
+      "confidence": 0.93,
+      "observed_vehicle_class": "hatchback",
+      "observed_registration": "MH15CD7788",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Sahyadri Authorized Hyundai Bodyshop",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Assembly", "category": "part", "normalized_part_key": "BUMPER", "line_total": 85000.0},
+        {"description": "Bonnet Hood Panel", "category": "part", "normalized_part_key": "HOOD", "line_total": 85000.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": true,
+      "unverified_gallery_upload": false,
+      "tamper_signals": [],
+      "flags": ["live_camera_capture"]
+    },
+    "expected": {
+      "route": "manual_review",
+      "ctl_risk": true,
+      "required_clauses": ["IMT-28"]
+    }
+  },
+  {
+    "case_id": "non_zero_dep_plastic_and_consumables",
+    "title": "Non-Zero-Dep IMT-23 Plastic Depreciation + Excluded Consumables Math",
+    "vehicle": {"make": "Tata", "model": "Nexon", "year": 2022, "registration": "MH12NX4411"},
+    "policy": {
+      "policy_number": "NEX-EVAL-07",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1000.0,
+      "zero_depreciation": false,
+      "insured_declared_value": 780000.0,
+      "add_ons": [],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Front bumper scraped with workshop consumables billed.",
+    "reported_repair_amount": 13500.0,
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.94,
+      "observed_vehicle_class": "compact_suv",
+      "observed_registration": "MH12NX4411",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Concorde Tata Authorized Service",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 11500.0},
+        {"description": "Workshop Consumables & Grease", "category": "other", "normalized_part_key": null, "line_total": 2000.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": true,
+      "unverified_gallery_upload": false,
+      "tamper_signals": [],
+      "flags": ["live_camera_capture"]
+    },
+    "expected": {
+      "route": "manual_review",
+      "approval_blocked": false,
+      "resume_approve": true,
+      "parts_depreciation": 5750.0,
+      "excluded_consumables": 2000.0,
+      "recommended_payout": 4750.0,
+      "required_clauses": ["IMT-23", "ADDON-CONS"]
+    }
+  },
+  {
+    "case_id": "flood_engine_protect_warning",
+    "title": "Monsoon Waterlogging Radiator Claim Without Engine Protect",
+    "vehicle": {"make": "Tata", "model": "Nexon", "year": 2022, "registration": "MH12NX4411"},
+    "policy": {
+      "policy_number": "NEX-EVAL-08",
+      "coverage_type": "comprehensive",
+      "coverage_limit": 500000.0,
+      "deductible": 1000.0,
+      "zero_depreciation": true,
+      "insured_declared_value": 780000.0,
+      "add_ons": ["Zero depreciation"],
+      "eligible": true
+    },
+    "incident_at": "2026-12-20T10:00:00",
+    "description": "Drove through monsoon flood water; radiator damaged.",
+    "reported_repair_amount": 13500.0,
+    "intake": {"accident_type": "weather", "flood_or_fire_risk": true},
+    "damage": {
+      "damaged_parts": ["BUMPER"],
+      "severity": "moderate",
+      "confidence": 0.9,
+      "observed_vehicle_class": "compact_suv",
+      "observed_registration": "MH12NX4411",
+      "photo_authenticity": "natural_photo"
+    },
+    "estimate": {
+      "garage_name": "Concorde Tata Authorized Service",
+      "estimate_date": "2026-12-21",
+      "document_incident_date": "2026-12-20",
+      "line_items": [
+        {"description": "Front Bumper Cover", "category": "part", "normalized_part_key": "BUMPER", "line_total": 13500.0}
+      ]
+    },
+    "forensics": {
+      "has_live_or_hardware_provenance": true,
+      "unverified_gallery_upload": false,
+      "tamper_signals": [],
+      "flags": ["live_camera_capture"]
+    },
+    "expected": {
+      "route": "auto_approve",
+      "required_clauses": ["ADDON-ENG"]
+    }
+  }
+]
