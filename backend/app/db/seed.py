@@ -1,10 +1,13 @@
 import asyncio
+import os
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+
+from app.auth.passwords import hash_password
 
 from app.db.models import (
     CatalogPriceEntry,
@@ -95,6 +98,30 @@ async def seed_database(
             },
         )
         await session.flush()
+
+        for role_name, email_var, pass_var in (
+            ("claims_officer", "APP_SEED_OFFICER_EMAIL", "APP_SEED_OFFICER_PASSWORD"),
+            (
+                "fraud_investigator",
+                "APP_SEED_INVESTIGATOR_EMAIL",
+                "APP_SEED_INVESTIGATOR_PASSWORD",
+            ),
+        ):
+            staff_email = os.environ.get(email_var, "").strip()
+            staff_password = os.environ.get(pass_var, "")
+            if staff_email and len(staff_password) >= 12:
+                await _upsert(
+                    session,
+                    User,
+                    "email",
+                    staff_email,
+                    {
+                        "email": staff_email,
+                        "password_hash": hash_password(staff_password),
+                        "role": role_name,
+                        "is_active": True,
+                    },
+                )
 
         for policy_data in POLICIES:
             await _upsert(
