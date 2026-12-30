@@ -21,7 +21,7 @@ class HttpInsurerPolicyVerifier:
         *,
         base_url: str,
         api_key: str | None = None,
-        timeout_seconds: float = 10.0,
+        timeout_seconds: float = 45.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._owns_client = client is None

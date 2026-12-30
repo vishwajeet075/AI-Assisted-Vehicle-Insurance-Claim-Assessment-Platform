@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import async_engine_from_config
 from app.core.config import get_settings
 from app.db import models  # noqa: F401
 from app.db.base import Base
+from app.db.session import prepare_mysql_connection
 
 config = context.config
 
@@ -20,7 +21,10 @@ if settings.database_url is None:
         "APP_DATABASE_URL is not configured. Set it in backend/.env before running migrations."
     )
 
-database_url = settings.database_url.get_secret_value()
+database_url, ssl_context = prepare_mysql_connection(
+    settings.database_url.get_secret_value(),
+    settings,
+)
 config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
@@ -44,10 +48,12 @@ def do_run_migrations(connection) -> None:
 
 
 async def run_async_migrations() -> None:
+    connect_args = {"ssl": ssl_context} if ssl_context is not None else {}
     connectable = async_engine_from_config(
         config.get_section(config.config_ini_section, {}),
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=connect_args,
     )
     async with connectable.connect() as connection:
         await connection.run_sync(do_run_migrations)

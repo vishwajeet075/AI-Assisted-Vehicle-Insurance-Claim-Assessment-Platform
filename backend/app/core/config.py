@@ -21,6 +21,8 @@ class Settings(BaseSettings):
     environment: Literal["local", "test", "production"] = "local"
     log_level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "INFO"
     database_url: SecretStr | None = None
+    database_ssl: bool = False
+    database_ssl_ca: str | None = None
     jwt_secret: SecretStr | None = None
     llm_api_key: SecretStr | None = None
     tavily_api_key: SecretStr | None = None
