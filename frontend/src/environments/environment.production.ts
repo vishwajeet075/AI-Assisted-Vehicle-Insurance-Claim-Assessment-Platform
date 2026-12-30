@@ -1,4 +1,4 @@
 export const environment = {
-  apiBaseUrl: 'http://127.0.0.1:8000',
+  apiBaseUrl: 'https://backend-kyrz.onrender.com',
   allowCustomerConfirmedPolicyDemo: false
 };
