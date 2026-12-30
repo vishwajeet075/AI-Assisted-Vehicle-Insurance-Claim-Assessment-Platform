@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import logging
 import re
 from datetime import date
 from decimal import Decimal
@@ -13,6 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError, f
 from app.auth.schemas import PolicyExtractedFacts
 from app.workflow.model_output import unwrap_json_fence
 
+logger = logging.getLogger(__name__)
 MAX_POLICY_PDF_BYTES = 20 * 1024 * 1024
 MAX_POLICY_PDF_PAGES = 12
 MAX_OCR_IMAGE_DIMENSION = 1600
@@ -289,6 +291,12 @@ async def _create_completion(
             retryable=True,
         ) from error
     except APIStatusError as error:
+        logger.warning(
+            "Policy extraction LLM provider error (model=%s, status=%s): %s",
+            model,
+            error.status_code,
+            error.message,
+        )
         raise PolicyExtractionError(
             "llm_provider_error",
             "The policy extraction provider returned an error.",
