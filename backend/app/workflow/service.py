@@ -5,9 +5,10 @@ from uuid import uuid4
 
 from langgraph.graph.state import CompiledStateGraph
 from langgraph.types import Command
-from sqlalchemy import update
+from sqlalchemy import select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.auth.roles import Role
 from app.claims.lifecycle import claim_status_for_workflow, transition_claim_status
@@ -262,7 +263,13 @@ class WorkflowExecutionService:
             raise AssessmentNotFoundError
         try:
             await self._session.commit()
-            await self._session.refresh(claim)
+            claim = await self._session.scalar(
+                select(Claim)
+                .options(selectinload(Claim.policy))
+                .where(Claim.id == claim_id)
+            )
+            if claim is None:
+                raise AssessmentNotFoundError
         except SQLAlchemyError as error:
             await self._session.rollback()
             logger.exception("Could not begin assessment recovery for claim %s.", claim_id)

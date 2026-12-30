@@ -10,7 +10,10 @@ from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from app.db.models import Claim, EstimateExtraction, EstimateValidation, WorkflowRun
-from app.workflow.model_output import unwrap_json_fence
+from app.workflow.model_output import (
+    serialize_assistant_tool_message,
+    unwrap_json_fence,
+)
 from app.workflow.openai_investigator import (
     _INVESTIGATION_TOOLS,
     _summarize_observation,
@@ -371,24 +374,7 @@ class OpenAICompatibleCaseCopilot:
 
                 tool_calls = getattr(message, "tool_calls", None) or []
                 if tool_calls and not is_final_step:
-                    serialized_calls = [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments or "{}",
-                            },
-                        }
-                        for tc in tool_calls
-                    ]
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": message.content or "",
-                            "tool_calls": serialized_calls,
-                        }
-                    )
+                    messages.append(serialize_assistant_tool_message(message, tool_calls))
                     for tc in tool_calls:
                         obs_data = await self._execute_tool(
                             state=state,

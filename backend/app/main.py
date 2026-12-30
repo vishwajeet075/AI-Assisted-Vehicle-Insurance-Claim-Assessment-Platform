@@ -15,7 +15,7 @@ from app.auth.ownership import PolicyOwnershipVerifier
 from app.core.config import get_settings
 from app.core.logging import configure_logging
 from app.db.session import dispose_database_engine, get_session_factory
-from app.evidence.storage import LocalEvidenceStorage
+from app.evidence.storage import DatabaseEvidenceStorage, LocalEvidenceStorage
 from app.integrations.insurers import HttpInsurerPolicyVerifier
 from app.workflow.agents import MockClaimAgents
 from app.workflow.checkpointer import open_mysql_checkpointer
@@ -73,6 +73,10 @@ def create_app(
                 return
             session_factory = get_session_factory()
             repair_cost_loader = RepairCostCatalogLoader(session_factory)
+            evidence_storage = DatabaseEvidenceStorage(
+                session_factory,
+                fallback_local=LocalEvidenceStorage(settings.evidence_storage_path),
+            )
             agents = MockClaimAgents(
                 claim_intake_adapter=OpenAICompatibleClaimIntakeAgent(
                     api_key=settings.llm_api_key,
@@ -86,7 +90,7 @@ def create_app(
                     model=settings.damage_assessment_model,
                     image_loader=ClaimEvidenceImageLoader(
                         session_factory,
-                        LocalEvidenceStorage(settings.evidence_storage_path),
+                        evidence_storage,
                     ),
                     part_catalog_loader=repair_cost_loader.load,
                     trace_enabled=settings.agent_trace_enabled,
@@ -108,7 +112,7 @@ def create_app(
                     model=settings.estimate_extraction_model,
                     document_loader=ClaimEvidenceDocumentLoader(
                         session_factory,
-                        LocalEvidenceStorage(settings.evidence_storage_path),
+                        evidence_storage,
                     ),
                     part_catalog_loader=repair_cost_loader.load,
                     trace_enabled=settings.agent_trace_enabled,

@@ -7,7 +7,10 @@ from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, ValidationError
 
 from app.workflow.agents import AgentExecutionError
-from app.workflow.model_output import unwrap_json_fence
+from app.workflow.model_output import (
+    serialize_assistant_tool_message,
+    unwrap_json_fence,
+)
 from app.workflow.parts import canonical_part_key
 from app.workflow.policy_rag import PolicyClauseRetriever
 from app.workflow.repair_costs import RepairCostCatalog
@@ -343,24 +346,7 @@ class OpenAICompatibleInvestigatorAgent:
 
                 tool_calls = getattr(message, "tool_calls", None) or []
                 if tool_calls and not is_final_step:
-                    serialized_calls = [
-                        {
-                            "id": tc.id,
-                            "type": "function",
-                            "function": {
-                                "name": tc.function.name,
-                                "arguments": tc.function.arguments or "{}",
-                            },
-                        }
-                        for tc in tool_calls
-                    ]
-                    messages.append(
-                        {
-                            "role": "assistant",
-                            "content": message.content or "",
-                            "tool_calls": serialized_calls,
-                        }
-                    )
+                    messages.append(serialize_assistant_tool_message(message, tool_calls))
                     for tc in tool_calls:
                         raw_args = tc.function.arguments or "{}"
                         observation_data = await self._execute_tool(
