@@ -1,1 +1,9 @@
+@if (backendStatus.state() === 'waking') {
+  <div class="cold-start-banner" role="status" aria-live="polite">
+    <span class="cold-start-dot" aria-hidden="true"></span>
+    <span>
+      Waking up live backend on Render (free tier) — first request may take ~45–60 seconds.
+    </span>
+  </div>
+}
 <router-outlet />

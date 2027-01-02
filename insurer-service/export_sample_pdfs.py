@@ -116,13 +116,27 @@ def render_policy_pdf(item: dict) -> bytes:
     return _build_simple_pdf(lines)
 
 
+def _is_valid_demo_policy(item: dict) -> bool:
+    return (
+        item.get("status") == "active"
+        and item.get("premium_status") == "paid"
+        and item.get("coverage_type") == "comprehensive"
+        and not item.get("total_loss_settled")
+        and item.get("holder_email") is None
+        and item.get("policy_number") not in {"NEX-2026-MTC-07", "POL001", "POL002"}
+    )
+
+
 def main() -> None:
     out_dir = Path(__file__).resolve().parent / "sample_pdfs"
     out_dir.mkdir(parents=True, exist_ok=True)
-    for item in SEED_POLICIES:
+    for existing in out_dir.glob("*.pdf"):
+        existing.unlink()
+    valid_policies = [item for item in SEED_POLICIES if _is_valid_demo_policy(item)]
+    for item in valid_policies:
         filename = f"{item['policy_number']}.pdf"
         (out_dir / filename).write_bytes(render_policy_pdf(item))
-    print(f"Generated {len(SEED_POLICIES)} policy PDFs in {out_dir}")
+    print(f"Generated {len(valid_policies)} valid policy PDFs in {out_dir}")
 
 
 if __name__ == "__main__":

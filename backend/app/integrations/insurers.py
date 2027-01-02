@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 import httpx
@@ -21,7 +22,7 @@ class HttpInsurerPolicyVerifier:
         *,
         base_url: str,
         api_key: str | None = None,
-        timeout_seconds: float = 45.0,
+        timeout_seconds: float = 90.0,
         client: httpx.AsyncClient | None = None,
     ) -> None:
         self._owns_client = client is None
@@ -33,6 +34,33 @@ class HttpInsurerPolicyVerifier:
             timeout=timeout_seconds,
             headers=headers,
         )
+
+    async def _post_with_cold_start_retry(
+        self,
+        path: str,
+        payload: dict[str, Any],
+    ) -> httpx.Response:
+        """Retry once on transient 502/503/504 or transport errors (e.g. Render cold starts)."""
+        for attempt in range(2):
+            try:
+                response = await self._client.post(path, json=payload)
+            except httpx.HTTPError:
+                if attempt == 0:
+                    await asyncio.sleep(3.0)
+                    continue
+                raise
+            if response.status_code in {502, 503, 504} and attempt == 0:
+                await asyncio.sleep(3.0)
+                continue
+            return response
+        raise AssertionError("unreachable")
+
+    async def warm_up(self) -> None:
+        """Best-effort background ping to wake sleeping insurer-service instances."""
+        try:
+            await self._client.get("/health")
+        except httpx.HTTPError:
+            pass
 
     async def verify_policy(
         self,
@@ -58,7 +86,7 @@ class HttpInsurerPolicyVerifier:
             "zero_depreciation": confirmed_policy.zero_depreciation,
         }
         try:
-            response = await self._client.post("/api/v1/policies/verify", json=payload)
+            response = await self._post_with_cold_start_retry("/api/v1/policies/verify", payload)
         except httpx.HTTPError as error:
             raise PolicyOwnershipVerificationUnavailableError(
                 "The external insurer verification service could not be reached."
@@ -119,7 +147,9 @@ class HttpInsurerPolicyVerifier:
             "vehicle_registration": vehicle_registration,
         }
         try:
-            response = await self._client.post("/api/v1/policies/claim-clearance", json=payload)
+            response = await self._post_with_cold_start_retry(
+                "/api/v1/policies/claim-clearance", payload
+            )
         except httpx.HTTPError as error:
             raise PolicyOwnershipVerificationUnavailableError(
                 "The external insurer claim-clearance service could not be reached."

@@ -68,6 +68,10 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         application.state.claim_graph = None
         try:
+            if owns_verifier and hasattr(effective_verifier, "warm_up"):
+                warmup_task = asyncio.create_task(effective_verifier.warm_up())
+                application.state.background_tasks.add(warmup_task)
+                warmup_task.add_done_callback(application.state.background_tasks.discard)
             if settings.database_url is None:
                 yield
                 return
